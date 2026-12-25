@@ -714,8 +714,8 @@ def import_cards():
                     ).lastrowid
                     edition = conn.execute(
                         'INSERT INTO wydanie (wzor_id, cenzura_id, wydanie_naklad, awers_id, rewers_id, '
-                        "wydanie_numer, wydanie_rok) VALUES (?, ?, ?, ?, ?, '', 0)",
-                        (pattern_id, censor, print_run, next_id, next_id + 1),
+                        'wydanie_numer, wydanie_rok) VALUES (?, ?, ?, ?, ?, ?, 0)',
+                        (pattern_id, censor, print_run, next_id, next_id + 1, f"{publisher}-{number}"),
                     )
                     editions.append(edition.lastrowid)
                     for file in (front, reverse):
