@@ -271,14 +271,14 @@ def api_search():
     rok_filter = request.args.get('rok', type=int)
     miasto_filter = request.args.get('miasto_id', type=int)
     autor_filter = request.args.get('autor_id', type=int)
-    wydawca_filter = request.args.get('wydawca_id', type=int)
+    wydawca_filter = request.args.get('wydawca_id', type=str)
     wzor_numer = request.args.get('wzor_numer', type=str)
     cenzura_id = request.args.get('cenzura_id', type=int)
     tag = request.args.get('tag', '').strip().casefold()
     sort_filter = request.args.get('sort', type=str, default='wydanie_rok')
     offset = request.args.get('offset', type=int, default=0)
     if any(value is not None and not 0 <= value <= SQLITE_MAX_INTEGER
-           for value in (rok_filter, miasto_filter, autor_filter, wydawca_filter, cenzura_id)):
+           for value in (rok_filter, miasto_filter, autor_filter, cenzura_id)):
         return jsonify({'error': 'Wartość filtra poza dozwolonym zakresem.'}), 400
     if not 0 <= offset <= SQLITE_MAX_INTEGER:
         return jsonify({'error': 'Przesunięcie wyników poza dozwolonym zakresem.'}), 400
@@ -605,14 +605,62 @@ def api_card_update(wydanie_id):
         if conn is not None and conn.in_transaction:
             conn.rollback()
 
-SCAN_FILENAME = re.compile(r'.*?(?<![0-9])(?P<number>[0-9]{1,19})\s+(?P<label>.+)\.jpg',
-                           re.IGNORECASE)
-REVERSE_LABEL = re.compile(
-    r'(?P<publisher>[0-9]{1,19})-(?P<pattern>[0-9]{1,19})\s+'
-    r'(?P<print_run>[0-9]{1,19})(?P<thousands>k)?\s+(?P<censorship>[^\s+@]+)\s+'
-    r'(?:\+(?P<town>[^@]+?)\s+)?@(?P<author>.+)', re.IGNORECASE,
-)
+SCAN_FILENAME = re.compile(r'.*?(?<![0-9])(?P<number>[0-9]{1,19})\s+(?P<metadata>.+)\.jpg', re.IGNORECASE)
 
+def parse_kilo(text):
+    if text[-1] == 'k':
+        return int(text[:-1])*1000
+    return int(text)
+
+def parse_postcard_meta(text: str) -> dict:
+  """
+  Parsuje ciąg znaków z metadanymi pocztówki.
+  Format: numer_wzoru naklad [cenzura] [zamowienie] [%rok] [@autor] [#tag ...] [+miejscowosc]
+  """
+  # 1. Rozdzielamy część pozycyjną (przed pierwszym znakiem %, @, # lub +)
+  #    od części z parametrami dodatkowymi.
+  match_extra = re.search(r"[%@#\+]", text)
+  if match_extra:
+    positional_part = text[: match_extra.start()].strip()
+    extra_part = text[match_extra.start() :].strip()
+  else:
+    positional_part = text.strip()
+    extra_part = ""
+
+  # 2. Parsowanie parametrów pozycyjnych
+  tokens = positional_part.split()
+  result = {
+      "wydawca_id": tokens[0].split("-")[0] if len(tokens) > 0 else None,
+      "wzor_numer": tokens[0].split("-")[1] if len(tokens) > 0 else None,
+      "wydanie_numer": tokens[0] if len(tokens) > 0 else None,
+      "wydanie_naklad": parse_kilo(tokens[1]) if len(tokens) > 1 else 0,
+      "cenzura_numer": "-".join(tokens[2].split("-")[0:2]) if len(tokens) > 2 else None,
+      "wydanie_cenzura": tokens[2] if len(tokens) > 2 else None,
+      "wydanie_zamowienie": tokens[3] if len(tokens) > 3 else None,
+      "wydanie_rok": 0,
+      "autor": None,
+      "wydanie_tag": [],
+      "miasto": None,
+  }
+
+  # 3. Parsowanie parametrów dodatkowych (łapie wszystko do kolejnego znacznika lub końca linii)
+  #    Dzięki temu zadziałają też wartości ze spacjami, np. "@Jan Kowalski" czy "+Lublin Stare Miasto"
+  pattern = r"([%@#\+])([^%@#\+]+)"
+  for prefix, value in re.findall(pattern, extra_part):
+    value = value.strip()
+    if not value:
+      continue
+
+    if prefix == "%":
+      result["wydanie_rok"] = int(value) if len(value) > 1 else 0
+    elif prefix == "@":
+      result["autor"] = value
+    elif prefix == "#":
+      result["wydanie_tag"].append(value)
+    elif prefix == "+":
+      result["miasto"] = value
+
+  return result
 
 def read_postcard_scans(files):
     if not files or len(files) % 2:
@@ -621,35 +669,26 @@ def read_postcard_scans(files):
     numbers = set()
     for file in files:
         match = SCAN_FILENAME.fullmatch(file.filename or '')
-        if not match or not match['label'].strip():
+        if not match or not match['metadata'].strip():
             raise ValueError(f'Nieprawidłowa nazwa pliku: {file.filename}.')
         number = int(match['number'])
         if number in numbers:
             raise ValueError(f'Powtarza się numer skanu {number}.')
         numbers.add(number)
-        scans.append((number, file, match['label'].strip()))
-
+        scans.append((number, file, match['metadata'].strip()))
+    #0 - name, 1- filename, 2 - metadata
     scans.sort(key=lambda scan: scan[0])
     pairs = []
     for front, reverse in zip(scans[::2], scans[1::2]):
-        metadata = REVERSE_LABEL.fullmatch(reverse[2])
-        if not metadata or not metadata['author'].strip():
-            raise ValueError(f'Nieprawidłowe dane rewersu: {reverse[1].filename}.')
-        print_run = int(metadata['print_run']) * (1000 if metadata['thousands'] else 1)
-        if max(print_run, int(metadata['publisher']), int(metadata['pattern'])) > SQLITE_MAX_INTEGER:
-            raise ValueError(f'Za duża wartość liczbowa w nazwie: {reverse[1].filename}.')
-        for _, file, _ in (front, reverse):
-            try:
-                with Image.open(file.stream) as image:
-                    if image.format != 'JPEG':
-                        raise ValueError('Nie jest to plik JPEG.')
-                    image.load()
-            except (OSError, ValueError, Image.DecompressionBombError) as error:
-                raise ValueError(f'Nie można odczytać pliku JPG: {file.filename}.') from error
-            file.stream.seek(0)
-        pairs.append((front[1], reverse[1], front[2], metadata, print_run))
+        metadata = parse_postcard_meta(reverse[2])
+        print(metadata)
+        if not metadata or not metadata['autor'].strip():
+            raise ValueError(f'Nieprawidłowe dane rewersu: {reverse[1].name}.')
+        if max(int(metadata['wydanie_naklad']), int(metadata['wzor_numer'])) > SQLITE_MAX_INTEGER:
+            raise ValueError(f'Za duża wartość liczbowa w nazwie: {reverse[1].name}.')
+        #             front_filename, reverse_filename, description, metadata)
+        pairs.append((front[1], reverse[1], front[2], metadata))
     return pairs
-
 
 def import_reference(rows, field, value, label):
     identifiers = [row[0] for row in rows
@@ -688,22 +727,23 @@ def import_cards():
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
 
-                for front, reverse, description, metadata, print_run in pairs:
-                    publisher = int(metadata['publisher'])
+                for front, reverse, description, metadata in pairs:
+                    print_run = metadata['wydanie_naklad']
+                    publisher = metadata['wydawca_id']
                     if conn.execute('SELECT 1 FROM wydawcy WHERE wydawca_id = ?', (publisher,)).fetchone() is None:
                         raise ValueError(f'Nie znaleziono wydawcy {publisher}.')
-                    author = import_reference(authors, alias, metadata['author'], 'podpisu fotografa')
-                    censor = import_reference(censorship, 'cenzura_numer', metadata['censorship'], 'znaku cenzury')
-                    if metadata['town'] is None:
+                    author = import_reference(authors, alias, metadata['autor'], 'podpisu fotografa')
+                    censor = import_reference(censorship, 'cenzura_numer', metadata['cenzura_numer'], 'znaku cenzury')
+                    if metadata['miasto'] is None:
                         defaults = [row['miasto_id'] for row in towns
                                     if 'default' in row.keys() and row['default'] in (True, '1', 'true')]
                         if len(defaults) != 1:
                             raise ValueError('Ustaw dokładnie jedną domyślną miejscowość lub podaj ją po +.')
                         town = defaults[0]
                     else:
-                        town = import_reference(towns, 'miasto_nazwa', metadata['town'], 'miejscowości')
+                        town = import_reference(towns, 'miasto_nazwa', metadata['miasto'], 'miejscowości')
 
-                    number = int(metadata['pattern'])
+                    number = int(metadata['wzor_numer'])
                     pattern = conn.execute(
                         'SELECT wzor_id FROM wzory WHERE wydawca_id = ? AND wzor_numer = ? '
                         'ORDER BY wzor_id LIMIT 1', (publisher, number),
@@ -714,8 +754,9 @@ def import_cards():
                     ).lastrowid
                     edition = conn.execute(
                         'INSERT INTO wydanie (wzor_id, cenzura_id, wydanie_naklad, awers_id, rewers_id, '
-                        'wydanie_numer, wydanie_rok) VALUES (?, ?, ?, ?, ?, ?, 0)',
-                        (pattern_id, censor, print_run, next_id, next_id + 1, f"{publisher}-{number}"),
+                        'wydanie_numer, wydanie_rok, wydanie_cenzura, wydanie_zamowienie, wydanie_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        (pattern_id, censor, print_run, next_id, next_id + 1, metadata['wydanie_numer'],
+                         metadata['wydanie_rok'], metadata['wydanie_cenzura'], metadata['wydanie_zamowienie'], ",".join(metadata['wydanie_tag'])),
                     )
                     editions.append(edition.lastrowid)
                     for file in (front, reverse):
