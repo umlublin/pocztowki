@@ -328,6 +328,37 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.client.put('/api/towns/1', json={'miasto_nazwa': 'Test'}).status_code, 500)
         self.assertEqual(self.client.get('/api/card/1').get_json()['miasto_nazwa'], 'Lublin')
 
+    def test_create_photographer(self):
+        path = '/api/photographers'
+        data = {'autor_nazwa': ' Maria Nowak ', 'aliases': 'M. Nowak'}
+        self.assertEqual(self.client.get('/photographers/new').status_code, 403)
+        self.assertEqual(self.client.post(path, json=data).status_code, 403)
+        self.assertNotIn(b'/photographers/new', self.client.get('/photographers').data)
+        self.login('demo-admin')
+        self.assertEqual(self.client.get('/photographers/new').status_code, 200)
+        self.assertEqual(self.client.post(path, json={'autor_nazwa': ' '}).status_code, 400)
+        created = self.client.post(path, json=data)
+        self.assertEqual(created.status_code, 201)
+        author_id = created.get_json()['autor_id']
+        html = self.client.get('/photographers?q=M.+Nowak').get_data(as_text=True)
+        self.assertIn(f'/?autor_id={author_id}">Maria Nowak</a> (0)', html)
+        self.assertIn({'autor_id': author_id, 'autor_nazwa': 'Maria Nowak'},
+                      self.client.get('/api/filters').get_json()['autorzy'])
+
+    def test_statistics_and_new_author_on_catalog_schema(self):
+        page = self.client.get('/statystyka').get_data(as_text=True)
+        self.assertIn('href="/statystyka"', self.client.get('/').get_data(as_text=True))
+        for label, count in [('Wzory', 2), ('Wydania', 12), ('Wydawcy', 1)]:
+            self.assertIn(f'<dt>{label}</dt><dd>{count}</dd>', page)
+        self.database.unlink()
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript((Path(server.app.root_path) / 'schema.sql').read_text(encoding='utf-8'))
+        self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 3)
+        self.login('demo-admin')
+        result = self.client.post('/api/photographers', json={'autor_nazwa': 'Jan Test'})
+        self.assertEqual(result.status_code, 201)
+        self.assertIn(b'Jan Test</a> (0)', self.client.get('/photographers').data)
+
     def test_photographer_edit_permissions_and_shared_data(self):
         data = {'autor_nazwa': 'Jan Fotograf', 'alias': 'J. Fotograf',
                 'autor_lata': '1890–1965', 'autor_url': 'https://example.org/biogram'}

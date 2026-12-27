@@ -644,12 +644,29 @@ def edit_censorship(mark_id):
     return render_template('censorship_edit.html', mark=mark, creating=creating, user=user, error=error), status
 
 
+@app.route('/statystyka')
+def statistics():
+    counts = get_db().execute("""
+        SELECT (SELECT COUNT(*) FROM wzory) AS patterns,
+               (SELECT COUNT(*) FROM wydanie) AS editions,
+               (SELECT COUNT(*) FROM wydawcy) AS publishers
+    """).fetchone()
+    return render_template('statistics.html', counts=counts, user=get_user_data())
+
+
+def author_signature_column(conn):
+    columns = {row['name'] for row in conn.execute('PRAGMA table_info(autorzy)')}
+    return 'aliases' if 'aliases' in columns else 'alias'
+
+
 @app.route('/photographers')
 def photographers():
     query = request.args.get('q', '').strip()
-    rows = get_db().execute(
-        'SELECT autorzy.autor_id, autor_nazwa, aliases, autor_lata, autor_url, count(*) autor_count '
-        'FROM autorzy JOIN wzory ON wzory.autor_id = autorzy.autor_id GROUP BY autorzy.autor_id '
+    conn = get_db()
+    signature = author_signature_column(conn)
+    rows = conn.execute(
+        f'SELECT autorzy.autor_id, autor_nazwa, {signature} AS aliases, autor_lata, autor_url, '
+        'COUNT(wzory.wzor_id) AS autor_count FROM autorzy LEFT JOIN wzory ON wzory.autor_id = autorzy.autor_id GROUP BY autorzy.autor_id '
         'ORDER BY autor_nazwa, autorzy.autor_id'
     ).fetchall()
     if query:
@@ -661,19 +678,26 @@ def photographers():
                            user=get_user_data())
 
 
+@app.route('/photographers/new', defaults={'author_id': None})
 @app.route('/photographers/<int:author_id>/edit')
 def edit_photographer(author_id):
-    if not get_user_data().get('is_admin'):
+    user = get_user_data()
+    if not user.get('is_admin'):
         abort(403)
-    author = get_db().execute(
-        'SELECT autor_id, autor_nazwa, aliases, autor_lata, autor_url '
-        'FROM autorzy WHERE autor_id = ?', (author_id,)
-    ).fetchone()
-    if author is None:
-        abort(404)
-    return render_template('photographer_edit.html', author=author, user=get_user_data())
+    author = None
+    if author_id is not None:
+        conn = get_db()
+        signature = author_signature_column(conn)
+        author = conn.execute(
+            f'SELECT autor_id, autor_nazwa, {signature} AS aliases, autor_lata, autor_url '
+            'FROM autorzy WHERE autor_id = ?', (author_id,)
+        ).fetchone()
+        if author is None:
+            abort(404)
+    return render_template('photographer_edit.html', author=author, user=user)
 
 
+@app.route('/api/photographers', methods=['POST'], defaults={'author_id': None})
 @app.route('/api/photographers/<int:author_id>', methods=['PUT'])
 def update_photographer(author_id):
     if not get_user_data().get('is_admin'):
@@ -682,9 +706,12 @@ def update_photographer(author_id):
     limits = {'autor_nazwa': 200, 'aliases': 200, 'autor_lata': 100, 'autor_url': 2048}
     if not isinstance(data, dict):
         return jsonify({'error': 'Oczekiwano obiektu JSON z danymi fotografa.'}), 400
+    if 'aliases' not in data and 'alias' in data:
+        data['aliases'] = data['alias']
+    creating = author_id is None
     values = {}
     for field, limit in limits.items():
-        value = data.get(field)
+        value = data.get(field, '' if creating else None)
         if not isinstance(value, str) or len(value.strip()) > limit:
             return jsonify({'error': f'Pole {field} musi być tekstem do {limit} znaków.'}), 400
         values[field] = value.strip()
@@ -702,16 +729,23 @@ def update_photographer(author_id):
             return jsonify({'error': 'Link do biogramu musi być poprawnym adresem HTTP lub HTTPS.'}), 400
     try:
         conn = get_db()
+        signature = author_signature_column(conn)
+        params = (values['autor_nazwa'], values['aliases'] or ('' if signature == 'aliases' else None),
+                  values['autor_lata'] or None, values['autor_url'] or None)
         with conn:
-            updated = conn.execute(
-                'UPDATE autorzy SET autor_nazwa = ?, aliases = ?, autor_lata = ?, autor_url = ? '
-                'WHERE autor_id = ?',
-                (values['autor_nazwa'], values['aliases'] or None,
-                 values['autor_lata'] or None, values['autor_url'] or None, author_id),
-            )
-            if updated.rowcount != 1:
-                return jsonify({'error': 'Fotograf nie istnieje.'}), 404
-        return jsonify({'success': True})
+            if creating:
+                author_id = conn.execute(
+                    f'INSERT INTO autorzy (autor_nazwa, {signature}, autor_lata, autor_url) VALUES (?, ?, ?, ?)',
+                    params,
+                ).lastrowid
+            else:
+                updated = conn.execute(
+                    f'UPDATE autorzy SET autor_nazwa = ?, {signature} = ?, autor_lata = ?, autor_url = ? '
+                    'WHERE autor_id = ?', (*params, author_id),
+                )
+                if updated.rowcount != 1:
+                    return jsonify(error='Fotograf nie istnieje.'), 404
+        return jsonify(success=True, autor_id=author_id), 201 if creating else 200
     except sqlite3.Error:
         app.logger.exception('Nie udało się zapisać fotografa %s', author_id)
         return jsonify({'error': 'Nie udało się zapisać danych fotografa.'}), 500
@@ -925,8 +959,7 @@ def import_cards():
                 next_id = max(existing_max, disk_max) + 1
                 if next_id + 2 * len(pairs) - 1 > SQLITE_MAX_INTEGER:
                     raise ValueError('Brak wolnych numerów skanów.')
-                author_columns = {row['name'] for row in conn.execute('PRAGMA table_info(autorzy)')}
-                alias = 'aliases' if 'aliases' in author_columns else 'alias'
+                alias = author_signature_column(conn)
                 authors = conn.execute(f'SELECT autor_id, {alias} FROM autorzy').fetchall()
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
