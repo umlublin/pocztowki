@@ -3,16 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Edycja znaku cenzury — Repozytorium Pocztówek</title>
+    {% set title = 'Dodaj znak cenzury' if creating else 'Edycja znaku cenzury' %}
+    <title>{{ title }} — Repozytorium Pocztówek</title>
     {% include 'photographers_style.html' %}
 </head>
 <body>
 {% include 'session_header.html' %}
 <main>
-    <h1>Edycja znaku cenzury</h1>
-    <p>Zmiany dotyczą wszystkich pocztówek z tym znakiem.</p>
+    <h1>{{ title }}</h1>
+    {% if not creating %}<p>Zmiany dotyczą wszystkich pocztówek z tym znakiem.</p>{% endif %}
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}
     <form method="post">
+        {% if creating %}<input type="hidden" name="token" value="{{ session.censorship_token }}">{% endif %}
         <div class="field">
             <label for="cenzura_numer">Numer cenzury</label>
             <input id="cenzura_numer" name="cenzura_numer" value="{{ mark.cenzura_numer }}" required>
@@ -25,7 +27,7 @@
         </div>
         {% endfor %}
         <div class="actions">
-            <button type="submit">Zapisz zmiany</button>
+            <button type="submit">{{ 'Dodaj znak' if creating else 'Zapisz zmiany' }}</button>
             <a href="{{ url_for('censorship') }}">Anuluj</a>
         </div>
     </form>
