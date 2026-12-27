@@ -45,6 +45,35 @@ class CatalogTest(unittest.TestCase):
             'files': [(io.BytesIO((self.images / '1.jpg').read_bytes()), name) for name in names],
         })
 
+    def test_censorship_catalog(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO cenzura VALUES (2, 'A-43', '1961', '1968')")
+            db.execute('UPDATE wydanie SET cenzura_id = 2 WHERE wydanie_id <= 2')
+        html = self.client.get('/cenzura').get_data(as_text=True)
+        self.assertIn('href="/?cenzura_id=2">A-43</a> (2)', html)
+        self.assertIn('D1</a> (0)', html)
+        self.assertIn('<td>1968</td>', html)
+        self.assertNotIn('Edytuj', html)
+        self.assertEqual(len(self.client.get('/api/search?cenzura_id=2').get_json()), 2)
+        filtered = self.client.get('/cenzura?q=a-4').get_data(as_text=True)
+        self.assertIn('A-43', filtered)
+        self.assertNotIn('D1</a>', filtered)
+
+    def test_censorship_edit(self):
+        path = '/cenzura/1/edit'
+        data = dict(cenzura_numer='X-1', year_from='1970', year_to='')
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.client.post(path, data=data).status_code, 403)
+        self.login('demo-admin')
+        self.assertIn(path, self.client.get('/cenzura').get_data(as_text=True))
+        self.assertEqual(self.client.get(path).status_code, 200)
+        for invalid in [dict(year_to='1969'), dict(year_from='abc'), dict(cenzura_numer=' ')]:
+            self.assertEqual(self.client.post(path, data={**data, **invalid}).status_code, 400)
+        saved = self.client.post(path, data=data, follow_redirects=True)
+        self.assertIn('X-1</a>', saved.get_data(as_text=True))
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT * FROM cenzura').fetchone(), (1, 'X-1', '1970', None))
+
     def test_import_pairs_reuses_pattern_and_numbers_files(self):
         front = 'prl_1337 Fragment parku.jpg'
         reverse = 'prl_1338 27-6 0 A-43 +Puławy @E.Hartwig.jpg'

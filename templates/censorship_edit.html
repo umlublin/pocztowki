@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Edycja znaku cenzury — Repozytorium Pocztówek</title>
+    {% include 'photographers_style.html' %}
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <h1>Edycja znaku cenzury</h1>
+    <p>Zmiany dotyczą wszystkich pocztówek z tym znakiem.</p>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    <form method="post">
+        <div class="field">
+            <label for="cenzura_numer">Numer cenzury</label>
+            <input id="cenzura_numer" name="cenzura_numer" value="{{ mark.cenzura_numer }}" required>
+        </div>
+        {% for field, label in [('year_from', 'Od roku'), ('year_to', 'Do roku (opcjonalnie)')] %}
+        <div class="field">
+            <label for="{{ field }}">{{ label }}</label>
+            <input id="{{ field }}" name="{{ field }}" value="{{ mark[field] or '' }}"
+                   inputmode="numeric" pattern="[0-9]{4}" maxlength="4" {% if field == 'year_from' %}required{% endif %}>
+        </div>
+        {% endfor %}
+        <div class="actions">
+            <button type="submit">Zapisz zmiany</button>
+            <a href="{{ url_for('censorship') }}">Anuluj</a>
+        </div>
+    </form>
+</main>
+</body>
+</html>
