@@ -29,7 +29,7 @@
         .close-modal:hover, .close-modal:focus { color: #bbb; text-decoration: none; cursor: pointer; }
 
         /* Form Styles */
-        .form-control { width: 100%; padding: 8px; margin-top: 5px; box-sizing: border-box; border: 1px solid #ddd; border-radius: 4px; }
+        .form-control { width: 70%; padding: 8px; margin-top: 5px; box-sizing: border-box; border: 1px solid #ddd; border-radius: 4px; }
         .checkbox-group { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 5px;}
         .checkbox-item { display: flex; align-items: center; background: #eee; padding: 5px 10px; border-radius: 15px; font-size: 0.9em; }
         .checkbox-item input { margin-right: 5px; }
@@ -87,11 +87,28 @@
                 <form id="editForm">
                     <p>Zmiana numeru wzoru, miasta, opisu, autora lub wydawcy dotyczy wszystkich wydań tego wzoru.</p>
                     <div class="data-row">
+                        <label class="data-label">Wydawca:</label>
+                        <select id="editWydawca" class="form-control"></select>
+                        <button type="button" data-dictionary="wydawcy" data-select="editWydawca">Dodaj wydawcę</button>
+                    </div>
+
+                    <div class="data-row">
+                        <label class="data-label">Autor:</label>
+                        <select id="editAutor" class="form-control"></select>
+                        <button type="button" data-dictionary="autorzy" data-select="editAutor">Dodaj autora</button>
+                    </div>
+
+                    <div class="data-row">
                         <label class="data-label">Miasto:</label>
                         <select id="editCity" class="form-control"></select>
                         <button type="button" data-dictionary="miasta" data-select="editCity">Dodaj miasto</button>
                     </div>
-                    
+
+                    <div class="data-row">
+                        <label class="data-label" for="editWzorNumer">Numer wzoru:</label>
+                        <input type="text" id="editWzorNumer" class="form-control">
+                    </div>
+
                     <div class="data-row">
                         <label class="data-label">Opis wzoru:</label>
                         <textarea id="editOpis" class="form-control" rows="3"></textarea>
@@ -103,35 +120,17 @@
                     </div>
 
                     <div class="data-row">
-                        <label class="data-label">Autor:</label>
-                        <select id="editAutor" class="form-control"></select>
-                        <button type="button" data-dictionary="autorzy" data-select="editAutor">Dodaj autora</button>
-                    </div>
-                    
-                    <div class="data-row">
-                        <label class="data-label">Wydawca:</label>
-                        <select id="editWydawca" class="form-control"></select>
-                        <button type="button" data-dictionary="wydawcy" data-select="editWydawca">Dodaj wydawcę</button>
+                        <label class="data-label">Rok wydania:</label>
+                        <input type="number" id="editRok" class="form-control">
                     </div>
 
                     <div class="data-row">
-                        <label class="data-label">Rok:</label>
-                        <input type="number" id="editRok" class="form-control">
-                    </div>
-                    
-                    <div class="data-row">
-                        <label class="data-label" for="editWzorNumer">Numer wzoru:</label>
-                        <input type="text" id="editWzorNumer" class="form-control">
-                    </div>
-                    <div class="data-row">
-                        <label class="data-label" for="editNaklad">Nakład:</label>
+                        <label class="data-label" for="editNaklad">Nakład wydania:</label>
                         <input type="text" inputmode="numeric" id="editNaklad" class="form-control">
                     </div>
                     <div class="data-row">
-                        <label class="data-label" for="editCenzuraOpis">Oznaczenie cenzury:</label>
+                        <label class="data-label" for="editCenzuraOpis">Numer cenzury pełny:</label>
                         <input type="text" id="editCenzuraOpis" class="form-control">
-                    </div>
-                    <div class="data-row">
                         <label class="data-label" for="editCenzura">Numer cenzury ze słownika:</label>
                         <select id="editCenzura" class="form-control"></select>
                     </div>

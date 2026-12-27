@@ -555,7 +555,7 @@ def api_card_update(wydanie_id):
         if 'wydanie_cenzura' in data:
             edition_values['wydanie_cenzura'] = data['wydanie_cenzura']
         references = {
-            field: read_card_integer(data, field, 1, None)
+            field: read_card_integer(data, field, 0, None)
             for field, _ in reference_fields
         }
     except KeyError as error:
