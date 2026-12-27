@@ -1,3 +1,4 @@
+from hashlib import sha256
 from logging.handlers import RotatingFileHandler
 import logging
 from urllib.parse import quote_plus, urlencode, urlsplit
@@ -791,9 +792,73 @@ def import_reference(rows, field, value, label):
     return identifiers[0]
 
 
+def token_db():
+    db = get_db()
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS import_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner TEXT NOT NULL,
+            name TEXT NOT NULL,
+            digest BLOB NOT NULL UNIQUE,
+            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires TEXT NOT NULL DEFAULT (datetime('now', '+90 days'))
+        )
+    """)
+    return db
+
+
+@app.route('/tokens', methods=['GET', 'POST'])
+def import_tokens():
+    user = get_user_data()
+    if not user.get('is_admin'):
+        abort(403)
+    owner = user['sub']
+    db = token_db()
+    if request.method == 'POST':
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or request.headers.get('X-Token-Action') != 'manage':
+            abort(400)
+        with db:
+            if 'revoke' in data:
+                if type(data['revoke']) is not int:
+                    abort(400)
+                if not db.execute('DELETE FROM import_tokens WHERE id = ? AND owner = ?',
+                                  (data['revoke'], owner)).rowcount:
+                    abort(404)
+                return '', 204
+            name = data.get('name')
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+                return jsonify(error='Podaj nazwę o długości od 1 do 80 znaków.'), 400
+            token = 'poc_' + secrets.token_urlsafe(32)
+            db.execute('INSERT INTO import_tokens (owner, name, digest) VALUES (?, ?, ?)',
+                       (owner, name.strip(), sha256(token.encode()).digest()))
+        return jsonify(token=token), 201, {'Cache-Control': 'no-store'}
+    tokens = db.execute("""
+        SELECT id, name, created, expires FROM import_tokens
+        WHERE owner = ? AND expires > CURRENT_TIMESTAMP ORDER BY id DESC
+    """, (owner,)).fetchall()
+    return render_template('tokens.html', user=user, tokens=tokens), 200, {'Cache-Control': 'no-store'}
+
+
+def valid_import_token(header):
+    match = re.fullmatch(r'(?i:Bearer) +(poc_[A-Za-z0-9_-]{43})', header)
+    if not match:
+        return False
+    row = token_db().execute(
+        'SELECT owner FROM import_tokens WHERE digest = ? AND expires > CURRENT_TIMESTAMP',
+        (sha256(match[1].encode()).digest(),)
+    ).fetchone()
+    return row is not None and row['owner'] in admins
+
+
 @app.route('/api/cards/import', methods=['POST'])
 def import_cards():
-    if not get_user_data().get('is_admin'):
+    if 'Authorization' in request.headers:
+        if not valid_import_token(request.headers['Authorization']):
+            return jsonify(error='Nieprawidłowy lub wygasły token importu.'), 401, {
+                'WWW-Authenticate': 'Bearer realm="import"'
+            }
+    elif not get_user_data().get('is_admin'):
         return jsonify({'error': 'Import wymaga uprawnień administratora.'}), 403
 
     try:

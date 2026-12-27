@@ -2,14 +2,13 @@
 <html lang="pl">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ładowanie pocztówki...</title>
     <style>
         /* (Style bez zmian) */
         body { font-family: sans-serif; background: #f4f7f6; color: #333; padding: 20px; }
         .container { max-width: 1000px; margin: 0 auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1); }
         .header-nav { margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
-        .btn-back { text-decoration: none; color: white; background: #3498db; padding: 8px 15px; border-radius: 4px; font-size: 14px; }
-        .btn-back:hover { background: #2980b9; }
         .grid-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }
         @media (max-width: 768px) { .grid-layout { grid-template-columns: 1fr; } }
         .images-section { text-align: center; }
@@ -50,7 +49,6 @@
 <div class="container" id="mainContainer" style="display:none;">
     <div class="header-nav">
         <h1 id="pageTitle">Wydanie</h1>
-        <a href="/" class="btn-back">← Powrót do listy</a>
     </div>
 
     <div class="grid-layout">

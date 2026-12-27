@@ -1,15 +1,65 @@
-<nav aria-label="Nawigacja główna" style="display:flex; gap:16px; margin-bottom:16px;">
-    <a href="{{ url_for('index') }}">Pocztówki</a>
-    <a href="{{ url_for('photographers') }}">Fotografowie</a>
-    <a href="{{ url_for('censorship') }}">Cenzura</a>
-    <a href="{{ url_for('towns') }}">Miejscowości</a>
-</nav>
-<div class="user-info" id="user-info">
-    <div class="user-info-frame" id="user-info-frame">
+<style>
+    body { margin:0; margin-left:212px }
+    #sidebar { position:fixed; inset:0 auto 0 0; width:212px; box-sizing:border-box;
+        padding:24px 12px; background:#20384c; color:white; display:flex; flex-direction:column;
+        overflow:auto; z-index:900; font:16px/1.4 system-ui,sans-serif; text-align:left }
+    #sidebar a { display:block; padding:11px 14px; color:#f0f6fa; text-decoration:none; border-radius:6px }
+    #sidebar a:hover, #sidebar a:focus-visible { background:#38556c }
+    #sidebar a[aria-current] { background:#12695f; box-shadow:inset 3px 0 #72dfc4 }
+    #sidebar small { display:block; padding:8px 14px; font-size:12px; font-weight:700;
+        text-transform:uppercase; letter-spacing:.12em; color:#b5cbdc }
+    #sidebar footer { margin-top:auto; padding-top:24px; overflow-wrap:anywhere }
+    #sidebar strong { display:block; padding:0 14px 8px }
+    #menuToggle { display:none }
+    @media(max-width:900px) {
+        body { margin-left:0; padding-left:48px }
+        #menuToggle { display:block; position:fixed; top:12px; left:4px; z-index:901;
+            background:#20384c; color:white; border:0; border-radius:6px; padding:8px; font:22px/1 system-ui }
+        #sidebar { display:none; padding-top:56px }
+        #menuToggle[aria-expanded=true] + #sidebar { display:flex; box-shadow:6px 0 24px #14243440 }
+        #mainContainer { padding:12px; overflow-wrap:anywhere }
+        #mainContainer .grid-layout { grid-template-columns:minmax(0,1fr) }
+        #mainContainer .info-section > div:first-child { flex-wrap:wrap; gap:6px }
+        #mainContainer .form-control { width:100% }
+    }
+</style>
+<button id="menuToggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Menu">☰</button>
+<nav id="sidebar" aria-label="Nawigacja główna">
+    <small>Katalog</small>
+    {% for endpoint, label, pages in [
+        ('index', 'Pocztówki', ['index','view_card']),
+        ('photographers', 'Fotografowie', ['photographers','edit_photographer']),
+        ('censorship', 'Cenzura', ['censorship','edit_censorship']),
+        ('towns', 'Miejscowości', ['towns','edit_town'])] %}
+    <a href="{{ url_for(endpoint) }}"{% if request.endpoint in pages %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    <footer>
         {% if user %}
-        <a href="{{ url_for('logout') }}" title="Wyloguj"><img src="{{ url_for('send_icons', path='icons8-logout-32.png') }}" alt="Wyloguj"> {{ user.nickname|default('') }}</a>
-        {% else %}
-        <a href="{{ url_for('login') }}" title="Zaloguj"><img src="{{ url_for('send_icons', path='icons8-login-32.png') }}" alt="Zaloguj"></a>
+        <small>Moje konto</small>
+        <strong>{{ user.nickname or user.email }}</strong>
+        {% if user.is_admin %}
+        <a href="{{ url_for('import_tokens') }}"{% if request.endpoint == 'import_tokens' %} aria-current="page"{% endif %}>Tokeny importu</a>
         {% endif %}
-    </div>
-</div>
+        <a href="{{ url_for('logout') }}">Wyloguj</a>
+        {% else %}
+        <a href="{{ url_for('login') }}">Zaloguj</a>
+        {% endif %}
+    </footer>
+</nav>
+<script>
+(() => {
+    const toggle = document.getElementById('menuToggle');
+    const setOpen = open => toggle.setAttribute('aria-expanded', String(open));
+    toggle.onclick = () => setOpen(toggle.getAttribute('aria-expanded') !== 'true');
+    document.addEventListener('click', e => {
+        if (!e.target.closest('#sidebar, #menuToggle')) setOpen(false);
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+            setOpen(false);
+            toggle.focus();
+            e.stopImmediatePropagation();
+        }
+    });
+})();
+</script>
