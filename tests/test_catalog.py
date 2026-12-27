@@ -146,6 +146,42 @@ class CatalogTest(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db:
             self.assertEqual(db.execute('SELECT * FROM cenzura').fetchone(), (1, 'X-1', '1970', None))
 
+    def test_import_tokens(self):
+        headers = {'X-Token-Action': 'manage'}
+        def create():
+            return self.client.post('/tokens', json={'name': 'Skaner'}, headers=headers)
+
+        self.assertEqual(create().status_code, 403)
+        self.login('other')
+        self.assertEqual(create().status_code, 403)
+        self.assertNotIn('/tokens', self.client.get('/').get_data(as_text=True))
+        self.login('demo-admin')
+        for path in ('/', '/view/1', '/towns', '/cenzura', '/tokens'):
+            self.assertIn('href="/tokens"', self.client.get(path).get_data(as_text=True))
+        self.assertEqual(self.client.post('/tokens', json={'name': 'X'}).status_code, 400)
+        response = create()
+        self.assertEqual(response.status_code, 201)
+        token = response.get_json()['token']
+        self.assertNotIn(token, self.client.get('/tokens').get_data(as_text=True))
+        auth = {'Authorization': 'Bearer ' + token}
+        client = server.app.test_client()
+        path = '/api/cards/import'
+        self.assertEqual(client.post(path, headers=auth).status_code, 400)
+        self.assertEqual(client.put('/api/card/1', headers=auth, json=self.edit).status_code, 403)
+        self.assertEqual(self.client.post(path, headers={'Authorization': 'Bearer bad'}).status_code, 401)
+        with patch.object(server, 'admins', {'another-admin'}):
+            self.assertEqual(client.post(path, headers=auth).status_code, 401)
+            self.login('another-admin')
+            self.assertNotIn('>Skaner<', self.client.get('/tokens').get_data(as_text=True))
+            self.assertEqual(self.client.post('/tokens', json={'revoke': 1}, headers=headers).status_code, 404)
+        self.login('demo-admin')
+        self.assertEqual(self.client.post('/tokens', json={'revoke': 1}, headers=headers).status_code, 204)
+        self.assertEqual(client.post(path, headers=auth).status_code, 401)
+        second = create().get_json()['token']
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE import_tokens SET expires = '2000-01-01'")
+        self.assertEqual(client.post(path, headers={'Authorization': 'Bearer ' + second}).status_code, 401)
+
     def test_import_pairs_reuses_pattern_and_numbers_files(self):
         front = 'prl_1337 Fragment parku.jpg'
         reverse = 'prl_1338 27-6 0 A-43 +Puławy @E.Hartwig.jpg'
@@ -157,7 +193,7 @@ class CatalogTest(unittest.TestCase):
             db.execute("INSERT INTO autorzy (autor_id, autor_nazwa, aliases) VALUES (1, 'Edward Hartwig', 'E.Hartwig')")
             db.execute("""INSERT INTO miasta (miasto_id, miasto_nazwa, "default")
                           VALUES (1, 'Lublin', 1), (3, 'Puławy', 0)""")
-            db.execute("INSERT INTO wydawcy VALUES (27, 'Wydawca')")
+            db.execute("INSERT INTO wydawcy VALUES ('27', 'W27', 'Wydawca')")
             db.execute("INSERT INTO cenzura (cenzura_id, cenzura_numer, year_from) VALUES (2, 'A-43', '1960')")
         (self.images / '9.jpg').write_bytes(b'existing scan')
         response = self.post_scans(
@@ -171,12 +207,17 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(
             [first_card[key] for key in ('wzor_numer', 'wzor_opis', 'miasto_id', 'autor_id',
                                          'wydawca_id', 'cenzura_id', 'wydanie_naklad', 'awers_id', 'rewers_id')],
-            [6, 'Fragment parku', 3, 1, 27, 2, 0, 10, 11],
+            [6, 'Fragment parku', 3, 1, '27', 2, 0, 10, 11],
         )
         self.assertEqual((second_card['miasto_id'], second_card['wydanie_naklad']), (1, 5000))
         self.assertEqual((self.images / '9.jpg').read_bytes(), b'existing scan')
         self.assertTrue(all((self.images / f'{number}.jpg').exists() for number in range(10, 14)))
-        response = self.post_scans('prl_1337 Inny opis.jpg', reverse)
+        token = self.client.post('/tokens', json={'name': 'Import'},
+                                 headers={'X-Token-Action': 'manage'}).get_json()['token']
+        response = server.app.test_client().post('/api/cards/import', headers={
+            'Authorization': 'Bearer ' + token,
+        }, data={'files': [(io.BytesIO((self.images / '1.jpg').read_bytes()), name)
+                           for name in ('prl_1337 Inny opis.jpg', reverse)]})
         self.assertEqual(response.status_code, 201)
         repeated = self.client.get(f"/api/card/{response.get_json()['wydania'][0]}").get_json()
         self.assertEqual(repeated['wzor_id'], first_card['wzor_id'])

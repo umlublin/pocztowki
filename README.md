@@ -87,4 +87,18 @@ Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, t
 
 Lista pozwala filtrować po roku, numerze cenzury i pełnej nazwie tagu. Wielkość liter w tagu nie ma znaczenia.
 
-Tworzenie i usuwanie wydań lub wzorów, import i wymiana skanów są poza bieżącym zakresem. Do zaprojektowania tych operacji potrzebny jest schemat używanej bazy oraz ustalenie, kiedy wzór lub skan mogą być współdzielone i usuwane. Dane demonstracyjne dostarczają przykładowy schemat do lokalnego uruchomienia i testów.
+### Automatyczny import pocztówek
+
+Po zalogowaniu jako administrator wybierz **Moje konto → Tokeny importu** i podaj nazwę integracji. Skopiuj token od razu do magazynu sekretów. W skrypcie udostępnij go jako zmienną środowiskową `POCZTOWKI_TOKEN`. Ustaw `MY_URL` na adres aplikacji z HTTPS bez ukośnika na końcu.
+
+```bash
+curl --fail-with-body \
+  -H "Authorization: Bearer $POCZTOWKI_TOKEN" \
+  -F "files=@prl_1337 Fragment parku.jpg" \
+  -F "files=@prl_1338 27-6 5k A-43 +Puławy @E.Hartwig.jpg" \
+  "$MY_URL/api/cards/import"
+```
+
+Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w nazwie i łączy kolejne dwa jako awers i rewers. Dostosuj wydawcę, znak cenzury, miejscowość i podpis autora do wpisów w bazie. Po udanym imporcie serwer zwraca HTTP 201 i listę identyfikatorów w polu `wydania`.
+
+Token działa tylko dla `POST /api/cards/import` przez 90 dni i wymaga zachowania uprawnień administratora przez właściciela. Możesz go wcześniej unieważnić na stronie tokenów. Tabela `import_tokens` powstaje automatycznie w bazie SQLite. Zawiera skróty SHA-256 tokenów. Nie wpisuj tokenu do adresu URL ani do repozytorium.

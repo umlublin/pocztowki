@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tokeny importu — Repozytorium Pocztówek</title>
+    {% include 'photographers_style.html' %}
+    <style>
+        main { max-width:860px; line-height:1.5; overflow-wrap:anywhere }
+        h1 { margin-top:0 }
+        #newToken { background:#e8f6f3; padding:16px; border-radius:6px }
+        #newToken input { width:100%; box-sizing:border-box; font-family:monospace }
+        #newToken button { margin-top:10px }
+        #message { color:#983323 }
+        #tokenForm input { min-width:0; max-width:100%; box-sizing:border-box }
+        .revoke { color:#983323; background:white; border-color:#983323 }
+        pre { white-space:pre-wrap; padding:16px; border-radius:6px; background:#20384c; color:white }
+    </style>
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <h1>Tokeny importu</h1>
+    <p>Token pozwala dodawać pocztówki przez <code>POST /api/cards/import</code> bez logowania w przeglądarce. Jest ważny przez 90 dni.</p>
+    <form class="search" id="tokenForm">
+        <label for="name">Nazwa tokenu</label>
+        <input id="name" required maxlength="80" placeholder="np. Skaner domowy">
+        <button>Utwórz token</button>
+    </form>
+    <div id="newToken" hidden>
+        <label for="secret"><strong>Skopiuj token teraz.</strong> Po zamknięciu nie będzie można go ponownie wyświetlić.</label>
+        <input id="secret" readonly>
+        <button id="copy">Kopiuj</button>
+        <button id="done">Gotowe</button>
+    </div>
+    <p role="status" id="message"></p>
+    <section id="activeTokens">
+    <h2>Aktywne tokeny</h2>
+    {% if tokens %}
+    <div class="table-wrapper">
+        <table>
+            <thead><tr><th>Nazwa</th><th>Utworzono (UTC)</th><th>Wygasa (UTC)</th><th>Akcja</th></tr></thead>
+            <tbody>
+            {% for token in tokens %}
+            <tr>
+                <td>{{ token.name }}</td><td>{{ token.created }}</td><td>{{ token.expires }}</td>
+                <td><button class="revoke" data-id="{{ token.id }}">Unieważnij</button></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p>Nie masz aktywnych tokenów.</p>{% endif %}
+    </section>
+    <h2>Przykład importu</h2>
+    <p>Zapisz token w zmiennej środowiskowej <code>POCZTOWKI_TOKEN</code>. Dopasuj nazwy plików do danych w katalogu.</p>
+    <pre>curl --fail-with-body \
+  -H "Authorization: Bearer $POCZTOWKI_TOKEN" \
+  -F "files=@prl_1337 Fragment parku.jpg" \
+  -F "files=@prl_1338 27-6 5k A-43 +Puławy @E.Hartwig.jpg" \
+  "<span id="origin"></span>{{ url_for('import_cards') }}"</pre>
+</main>
+<script>
+document.getElementById('origin').textContent = location.origin;
+const form = document.getElementById('tokenForm');
+const panel = document.getElementById('newToken');
+const secret = document.getElementById('secret');
+const message = document.getElementById('message');
+async function manage(button, payload) {
+    button.disabled = true;
+    message.textContent = '';
+    try {
+        const response = await fetch('/tokens', {
+            method:'POST', headers:{'Content-Type':'application/json', 'X-Token-Action':'manage'},
+            body:JSON.stringify(payload)
+        });
+        if (response.status === 204) return location.reload();
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        secret.value = data.token;
+        form.style.display = 'none';
+        document.getElementById('activeTokens').hidden = true;
+        panel.hidden = false;
+        secret.select();
+    } catch (error) {
+        message.textContent = 'Nie udało się wykonać operacji. Sprawdź nazwę i odśwież stronę.';
+    } finally {
+        button.disabled = false;
+    }
+}
+form.onsubmit = event => {
+    event.preventDefault();
+    manage(form.querySelector('button'), {name:document.getElementById('name').value});
+};
+document.getElementById('copy').onclick = async event => {
+    const button = event.currentTarget;
+    try {
+        await navigator.clipboard.writeText(secret.value);
+        button.textContent = 'Skopiowano';
+    } catch {
+        secret.select();
+        message.textContent = 'Skopiuj zaznaczony token ręcznie.';
+    }
+};
+document.getElementById('done').onclick = () => location.reload();
+window.addEventListener('pagehide', () => { secret.value = ''; panel.hidden = true; });
+for (const button of document.querySelectorAll('.revoke')) {
+    button.onclick = () => {
+        if (confirm('Unieważnić token „' + button.closest('tr').cells[0].textContent + '”?')) {
+            manage(button, {revoke:Number(button.dataset.id)});
+        }
+    };
+}
+</script>
+</body>
+</html>
