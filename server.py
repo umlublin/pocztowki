@@ -5,6 +5,7 @@ from authlib.integrations.flask_client import OAuth
 import sqlite3
 import os
 import re
+import secrets
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from os import environ as env
@@ -451,6 +452,10 @@ def update_town(town_id):
 
 @app.route('/cenzura')
 def censorship():
+    return render_censorship_list()
+
+
+def render_censorship_list(error=None):
     query = request.args.get('q', '').strip()
     marks = get_db().execute("""
         SELECT c.*, COUNT(w.wydanie_id) AS card_count
@@ -460,18 +465,48 @@ def censorship():
     """).fetchall()
     if query:
         marks = [mark for mark in marks if query.casefold() in mark['cenzura_numer'].casefold()]
-    return render_template('censorship.html', marks=marks, query=query, user=get_user_data())
+    user = get_user_data()
+    if user.get('is_admin'):
+        session.setdefault('censorship_token', secrets.token_urlsafe())
+    return render_template('censorship.html', marks=marks, query=query, user=user, error=error)
 
 
+@app.route('/cenzura/<int:mark_id>/delete', methods=['POST'])
+def delete_censorship(mark_id):
+    if not get_user_data().get('is_admin'):
+        abort(403)
+    if not session.get('censorship_token') or request.form.get('token') != session['censorship_token']:
+        abort(403)
+    conn = get_db()
+    with conn:
+        result = conn.execute('''
+            DELETE FROM cenzura WHERE cenzura_id = ?
+            AND NOT EXISTS (SELECT 1 FROM wydanie WHERE cenzura_id = ?)
+        ''', (mark_id, mark_id))
+        if not result.rowcount:
+            if not conn.execute('SELECT 1 FROM cenzura WHERE cenzura_id = ?', (mark_id,)).fetchone():
+                abort(404)
+            return render_censorship_list('Nie można usunąć znaku przypisanego do pocztówek.'), 409
+    return redirect(url_for('censorship'))
+
+
+@app.route('/cenzura/new', defaults={'mark_id': None}, methods=['GET', 'POST'])
 @app.route('/cenzura/<int:mark_id>/edit', methods=['GET', 'POST'])
 def edit_censorship(mark_id):
     user = get_user_data()
     if not user.get('is_admin'):
         abort(403)
     conn = get_db()
-    mark = conn.execute('SELECT * FROM cenzura WHERE cenzura_id = ?', (mark_id,)).fetchone()
-    if mark is None:
-        abort(404)
+    creating = mark_id is None
+    mark = {}
+    if creating:
+        session.setdefault('censorship_token', secrets.token_urlsafe())
+        if request.method == 'POST' and request.form.get('token') != session['censorship_token']:
+            abort(403)
+    else:
+        mark = conn.execute('SELECT * FROM cenzura WHERE cenzura_id = ?', (mark_id,)).fetchone()
+        if mark is None:
+            abort(404)
     error = None
     status = 200
     if request.method == 'POST':
@@ -488,16 +523,25 @@ def edit_censorship(mark_id):
         else:
             try:
                 with conn:
-                    conn.execute(
-                        'UPDATE cenzura SET cenzura_numer = ?, year_from = ?, year_to = ? WHERE cenzura_id = ?',
-                        (mark['cenzura_numer'], start, end or None, mark_id),
-                    )
+                    values = (mark['cenzura_numer'], start, end or None)
+                    if creating:
+                        conn.execute(
+                            'INSERT INTO cenzura (cenzura_numer, year_from, year_to) VALUES (?, ?, ?)',
+                            values,
+                        )
+                    else:
+                        updated = conn.execute(
+                            'UPDATE cenzura SET cenzura_numer = ?, year_from = ?, year_to = ? WHERE cenzura_id = ?',
+                            (*values, mark_id),
+                        )
+                        if not updated.rowcount:
+                            abort(404)
                 return redirect(url_for('censorship'))
             except sqlite3.Error:
                 app.logger.exception('Nie udało się zapisać znaku cenzury %s', mark_id)
                 error = 'Nie udało się zapisać zmian.'
                 status = 500
-    return render_template('censorship_edit.html', mark=mark, user=user, error=error), status
+    return render_template('censorship_edit.html', mark=mark, creating=creating, user=user, error=error), status
 
 
 @app.route('/photographers')

@@ -59,6 +59,41 @@ class CatalogTest(unittest.TestCase):
         self.assertIn('A-43', filtered)
         self.assertNotIn('D1</a>', filtered)
 
+    def test_censorship_create_and_delete(self):
+        new = '/cenzura/new'
+        delete = '/cenzura/2/delete'
+        data = dict(cenzura_numer='A-43', year_from='1960', year_to='1968')
+        self.assertNotIn(new, self.client.get('/cenzura').get_data(as_text=True))
+        self.assertEqual(self.client.post(new, data=data).status_code, 403)
+        self.assertEqual(self.client.post('/cenzura/1/delete').status_code, 403)
+        self.login('demo-admin')
+        self.assertIn(new, self.client.get('/cenzura').get_data(as_text=True))
+        self.assertEqual(self.client.get(new).status_code, 200)
+        with self.client.session_transaction() as session:
+            data['token'] = session['censorship_token']
+        self.assertEqual(self.client.post(new, data={**data, 'year_to': '1959'}).status_code, 400)
+        html = self.client.post(new, data=data, follow_redirects=True).get_data(as_text=True)
+        self.assertIn('A-43</a> (0)', html)
+        self.assertIn(delete, html)
+        self.assertEqual(self.client.post(delete).status_code, 403)
+        result = self.client.post(delete, data={'token': data['token']}, follow_redirects=True)
+        self.assertEqual(result.status_code, 200)
+        self.assertNotIn('A-43', result.get_data(as_text=True))
+
+    def test_censorship_delete_after_card_added(self):
+        self.login('demo-admin')
+        delete = '/cenzura/1/delete'
+        self.assertIn(delete, self.client.get('/cenzura').get_data(as_text=True))
+        with self.client.session_transaction() as session:
+            token = session['censorship_token']
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wydanie SET cenzura_id = 1 WHERE wydanie_id = 1')
+        response = self.client.post(delete, data={'token': token})
+        self.assertEqual(response.status_code, 409)
+        html = response.get_data(as_text=True)
+        self.assertIn('D1</a> (1)', html)
+        self.assertNotIn(delete, html)
+
     def test_censorship_edit(self):
         path = '/cenzura/1/edit'
         data = dict(cenzura_numer='X-1', year_from='1970', year_to='')

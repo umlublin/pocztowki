@@ -10,6 +10,10 @@
 {% include 'session_header.html' %}
 <main>
     <h1>Cenzura</h1>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    {% if user.is_admin %}
+    <p><a href="{{ url_for('edit_censorship', mark_id=None) }}">Dodaj znak cenzury</a></p>
+    {% endif %}
     <form method="get" class="search">
         <label for="q">Numer cenzury</label>
         <input id="q" name="q" type="search" value="{{ query }}">
@@ -34,7 +38,16 @@
                     <td>{{ mark.year_from or '—' }}</td>
                     <td>{{ mark.year_to or '—' }}</td>
                     {% if user.is_admin %}
-                    <td><a href="{{ url_for('edit_censorship', mark_id=mark.cenzura_id) }}">Edytuj<span class="sr-only"> {{ mark.cenzura_numer }}</span></a></td>
+                    <td><a href="{{ url_for('edit_censorship', mark_id=mark.cenzura_id) }}">Edytuj<span class="sr-only"> {{ mark.cenzura_numer }}</span></a>
+                        {% if mark.card_count == 0 %}
+                        <form method="post" action="{{ url_for('delete_censorship', mark_id=mark.cenzura_id) }}"
+                              data-number="{{ mark.cenzura_numer }}" style="display:inline"
+                              onsubmit="return confirm('Usunąć znak cenzury ' + this.dataset.number + '?')">
+                            <input type="hidden" name="token" value="{{ session.censorship_token }}">
+                            <button type="submit">Usuń<span class="sr-only"> {{ mark.cenzura_numer }}</span></button>
+                        </form>
+                        {% endif %}
+                    </td>
                     {% endif %}
                 </tr>
             {% endfor %}
