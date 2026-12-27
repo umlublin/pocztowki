@@ -12,8 +12,9 @@
 <main>
     <h1>Miejscowości</h1>
     <p>Wybierz miejscowość, aby zobaczyć przedstawiające ją pocztówki.</p>
+    {% if user.is_admin %}<p><a href="{{ url_for('edit_town', town_id=none) }}">Dodaj miejscowość</a></p>{% endif %}
     <form method="get" class="search">
-        <label for="q">Nazwa miejscowości</label>
+        <label for="q">Nazwa lub nazwa alternatywna</label>
         <input id="q" name="q" type="search" value="{{ query }}">
         <button type="submit">Szukaj</button>
         {% if query %}<a href="{{ url_for('towns') }}">Pokaż wszystkie</a>{% endif %}
@@ -23,12 +24,18 @@
     <div class="table-wrapper">
         <table>
             <caption class="sr-only">Lista miejscowości</caption>
-            <thead><tr><th scope="col">Miejscowość</th>{% if user.is_admin %}<th scope="col">Edycja</th>{% endif %}</tr></thead>
+            <thead><tr><th scope="col">Miejscowość</th><th scope="col">Nazwy alternatywne</th>{% if user.is_admin %}<th scope="col">Edycja</th>{% endif %}</tr></thead>
             <tbody>
             {% for town in towns %}
                 <tr>
-                    <td><a href="{{ url_for('index', miasto_id=town.miasto_id) }}">{{ town.miasto_nazwa or 'Nieznana' }}</a></td>
-                    {% if user.is_admin %}<td><a href="{{ url_for('edit_town', town_id=town.miasto_id) }}">Edytuj<span class="sr-only">: {{ town.miasto_nazwa }}</span></a></td>{% endif %}
+                    <td><a href="{{ url_for('index', miasto_id=town.miasto_id) }}">{{ town.miasto_nazwa or 'Nieznana' }}</a> ({{ town.card_count }})</td>
+                    <td>{{ town.aliases or '—' }}</td>
+                    {% if user.is_admin %}<td><a href="{{ url_for('edit_town', town_id=town.miasto_id) }}">Edytuj<span class="sr-only">: {{ town.miasto_nazwa }}</span></a>
+                        {% if town.card_count == 0 %}
+                        <button type="button" data-delete="{{ url_for('delete_town', town_id=town.miasto_id) }}"
+                                data-name="{{ town.miasto_nazwa }}">Usuń<span class="sr-only"> {{ town.miasto_nazwa }}</span></button>
+                        {% endif %}
+                    </td>{% endif %}
                 </tr>
             {% endfor %}
             </tbody>
@@ -36,5 +43,24 @@
     </div>
     {% else %}<p>Nie znaleziono miejscowości.</p>{% endif %}
 </main>
+{% if user.is_admin %}
+<script>
+    for (const button of document.querySelectorAll('[data-delete]')) {
+        button.onclick = async () => {
+            if (!confirm('Usunąć miejscowość „' + button.dataset.name + '”?')) return;
+            button.disabled = true;
+            try {
+                const response = await fetch(button.dataset.delete, {method: 'DELETE'});
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error);
+                location.reload();
+            } catch (error) {
+                alert(error.message);
+                button.disabled = false;
+            }
+        };
+    }
+</script>
+{% endif %}
 </body>
 </html>

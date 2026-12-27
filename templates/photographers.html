@@ -10,6 +10,7 @@
 {% include 'session_header.html' %}
 <main>
     <h1>Autorzy fotografii na pocztówkach.</h1>
+    {% if user.is_admin %}<p><a href="{{ url_for('edit_photographer', author_id=none) }}">Dodaj fotografa</a></p>{% endif %}
     <form method="get" class="search">
         <label for="q">Nazwisko lub podpis</label>
         <input id="q" name="q" type="search" value="{{ query }}">

@@ -238,6 +238,42 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM wzory').fetchone()[0], 2)
         self.assertEqual({path.name for path in self.images.glob('*.jpg')}, {'1.jpg', '2.jpg'})
 
+    def test_town_create_aliases_and_delete(self):
+        data = {'miasto_nazwa': 'Wrocław', 'aliases': ' Breslau, Wroc. '}
+        self.assertEqual(self.client.get('/towns/new').status_code, 403)
+        self.assertEqual(self.client.post('/api/towns', json=data).status_code, 403)
+        self.assertEqual(self.client.delete('/api/towns/1').status_code, 403)
+        self.login('demo-admin')
+        self.assertEqual(self.client.get('/towns/new').status_code, 200)
+        created = self.client.post('/api/towns', json=data)
+        self.assertEqual(created.status_code, 201)
+        town_id = created.get_json()['miasto_id']
+        path = f'/api/towns/{town_id}'
+        self.assertEqual(self.client.post('/api/towns', json=data).status_code, 409)
+        page = self.client.get('/towns?q=BRESLAU').get_data(as_text=True)
+        self.assertIn('Wrocław</a> (0)', page)
+        self.assertIn(f'data-delete="{path}"', page)
+        self.assertNotIn('Lublin</a>', page)
+        self.assertEqual(self.client.put(path, json={'miasto_nazwa': 'Wrocław'}).status_code, 200)
+        self.assertIn('value="Breslau, Wroc."', self.client.get(f'/towns/{town_id}/edit').get_data(as_text=True))
+        self.assertEqual(self.client.put(path, json={**data, 'aliases': ''}).status_code, 200)
+        self.assertNotIn('Wrocław', self.client.get('/towns?q=Breslau').get_data(as_text=True))
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO wzory VALUES (3, 'Park', 'C1', ?, 1, 1)", (town_id,))
+        self.assertEqual(self.client.delete(path).status_code, 200)
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT miasto_id FROM wzory WHERE wzor_id=3').fetchone(), (None,))
+
+    def test_town_counts_and_delete_guard(self):
+        self.login('demo-admin')
+        page = self.client.get('/towns').get_data(as_text=True)
+        self.assertIn('Lublin</a> (10)', page)
+        self.assertIn('Kraków</a> (2)', page)
+        self.assertNotIn('data-delete="/api/towns/1"', page)
+        self.assertEqual(self.client.delete('/api/towns/1').status_code, 409)
+        self.assertEqual(len(self.client.get('/api/search?miasto_id=1').get_json()), 10)
+
     def test_town_permissions_and_shared_data(self):
         data = {'miasto_nazwa': ' Nowy Lublin '}
         self.assertEqual(self.client.get('/towns').status_code, 200)
@@ -291,6 +327,37 @@ class CatalogTest(unittest.TestCase):
             db.execute("CREATE TRIGGER reject_town BEFORE UPDATE ON miasta BEGIN SELECT RAISE(ABORT, 'test'); END;")
         self.assertEqual(self.client.put('/api/towns/1', json={'miasto_nazwa': 'Test'}).status_code, 500)
         self.assertEqual(self.client.get('/api/card/1').get_json()['miasto_nazwa'], 'Lublin')
+
+    def test_create_photographer(self):
+        path = '/api/photographers'
+        data = {'autor_nazwa': ' Maria Nowak ', 'aliases': 'M. Nowak'}
+        self.assertEqual(self.client.get('/photographers/new').status_code, 403)
+        self.assertEqual(self.client.post(path, json=data).status_code, 403)
+        self.assertNotIn(b'/photographers/new', self.client.get('/photographers').data)
+        self.login('demo-admin')
+        self.assertEqual(self.client.get('/photographers/new').status_code, 200)
+        self.assertEqual(self.client.post(path, json={'autor_nazwa': ' '}).status_code, 400)
+        created = self.client.post(path, json=data)
+        self.assertEqual(created.status_code, 201)
+        author_id = created.get_json()['autor_id']
+        html = self.client.get('/photographers?q=M.+Nowak').get_data(as_text=True)
+        self.assertIn(f'/?autor_id={author_id}">Maria Nowak</a> (0)', html)
+        self.assertIn({'autor_id': author_id, 'autor_nazwa': 'Maria Nowak'},
+                      self.client.get('/api/filters').get_json()['autorzy'])
+
+    def test_statistics_and_new_author_on_catalog_schema(self):
+        page = self.client.get('/statystyka').get_data(as_text=True)
+        self.assertIn('href="/statystyka"', self.client.get('/').get_data(as_text=True))
+        for label, count in [('Wzory', 2), ('Wydania', 12), ('Wydawcy', 1)]:
+            self.assertIn(f'<dt>{label}</dt><dd>{count}</dd>', page)
+        self.database.unlink()
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript((Path(server.app.root_path) / 'schema.sql').read_text(encoding='utf-8'))
+        self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 3)
+        self.login('demo-admin')
+        result = self.client.post('/api/photographers', json={'autor_nazwa': 'Jan Test'})
+        self.assertEqual(result.status_code, 201)
+        self.assertIn(b'Jan Test</a> (0)', self.client.get('/photographers').data)
 
     def test_photographer_edit_permissions_and_shared_data(self):
         data = {'autor_nazwa': 'Jan Fotograf', 'alias': 'J. Fotograf',

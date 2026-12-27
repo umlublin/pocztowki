@@ -30,7 +30,8 @@
         ('index', 'Pocztówki', ['index','view_card']),
         ('photographers', 'Fotografowie', ['photographers','edit_photographer']),
         ('censorship', 'Cenzura', ['censorship','edit_censorship']),
-        ('towns', 'Miejscowości', ['towns','edit_town'])] %}
+        ('towns', 'Miejscowości', ['towns','edit_town']),
+        ('statistics', 'Statystyka', ['statistics'])] %}
     <a href="{{ url_for(endpoint) }}"{% if request.endpoint in pages %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
     <footer>

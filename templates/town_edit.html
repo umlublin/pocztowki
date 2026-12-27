@@ -3,21 +3,27 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Edycja miejscowości — {{ town.miasto_nazwa }}</title>
+    {% set title = 'Edycja miejscowości' if town else 'Dodaj miejscowość' %}
+    <title>{{ title }}</title>
     {% include 'photographers_style.html' %}
 </head>
 <body>
 {% include 'session_header.html' %}
 <main>
     <a href="{{ url_for('towns') }}">← Lista miejscowości</a>
-    <h1>Edycja miejscowości</h1>
-    <p>Zmiana nazwy dotyczy wszystkich pocztówek przypisanych do tej miejscowości.</p>
-    <form id="town-form" action="{{ url_for('update_town', town_id=town.miasto_id) }}">
+    <h1>{{ title }}</h1>
+    {% if town %}<p>Zmiana nazwy dotyczy wszystkich pocztówek przypisanych do tej miejscowości.</p>{% endif %}
+    <form id="town-form" action="{{ url_for('update_town', town_id=town.miasto_id if town else none) }}">
         <div class="field">
             <label for="miasto_nazwa">Nazwa miejscowości (wymagana)</label>
             <input id="miasto_nazwa" name="miasto_nazwa" value="{{ town.miasto_nazwa or '' }}" required maxlength="200">
         </div>
-        <div class="actions"><button type="submit" id="save-button">Zapisz zmiany</button><a href="{{ url_for('towns') }}">Anuluj</a></div>
+        <div class="field">
+            <label for="aliases">Nazwy alternatywne</label>
+            <input id="aliases" name="aliases" value="{{ town.aliases or '' }}" aria-describedby="aliases-hint">
+            <small id="aliases-hint" class="hint">Wpisz inną pisownię, dawne nazwy lub skróty. Oddziel je przecinkami.</small>
+        </div>
+        <div class="actions"><button type="submit" id="save-button">{{ 'Zapisz zmiany' if town else 'Dodaj miejscowość' }}</button><a href="{{ url_for('towns') }}">Anuluj</a></div>
         <p id="save-status" role="status" aria-live="polite"></p>
     </form>
 </main>
@@ -31,13 +37,13 @@
         status.textContent = 'Zapisywanie…';
         try {
             const response = await fetch(form.action, {
-                method: 'PUT',
+                method: '{{ "PUT" if town else "POST" }}',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(Object.fromEntries(new FormData(form))),
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Nie udało się zapisać zmian.');
-            status.textContent = 'Zapisano zmiany.';
+            window.location.assign({{ url_for('towns')|tojson }});
         } catch (error) {
             status.textContent = error.message || 'Błąd połączenia. Spróbuj ponownie.';
         } finally {

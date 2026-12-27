@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Statystyka — Repozytorium Pocztówek</title>
+    {% include 'photographers_style.html' %}
+    <style>
+        h1 { margin-top:0 }
+        dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:16px }
+        dl div { background:#eff7f5; border-top:4px solid #12695f; border-radius:6px; padding:20px }
+        dt { color:#315468; font-weight:bold }
+        dd { margin:10px 0 0; color:#20384c; font-size:clamp(2rem,4vw,3rem); font-weight:bold }
+    </style>
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <h1>Statystyka</h1>
+    <dl>
+        <div><dt>Wzory</dt><dd>{{ counts.patterns }}</dd></div>
+        <div><dt>Wydania</dt><dd>{{ counts.editions }}</dd></div>
+        <div><dt>Wydawcy</dt><dd>{{ counts.publishers }}</dd></div>
+    </dl>
+</main>
+</body>
+</html>

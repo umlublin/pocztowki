@@ -459,49 +459,95 @@ def read_card_integer(data, field, minimum, empty_value):
 @app.route('/towns')
 def towns():
     query = request.args.get('q', '').strip()
-    rows = get_db().execute(
-        'SELECT miasto_id, miasto_nazwa FROM miasta ORDER BY miasto_nazwa, miasto_id'
-    ).fetchall()
+    rows = get_db().execute("""
+        SELECT m.*, COUNT(w.wydanie_id) AS card_count
+        FROM miasta m
+        LEFT JOIN wzory z ON z.miasto_id = m.miasto_id
+        LEFT JOIN wydanie w ON w.wzor_id = z.wzor_id
+        GROUP BY m.miasto_id
+        ORDER BY m.miasto_nazwa, m.miasto_id
+    """).fetchall()
     if query:
-        rows = [row for row in rows if query.casefold() in (row['miasto_nazwa'] or '').casefold()]
+        term = query.casefold()
+        rows = [row for row in rows if any(
+            term in (row[field] or '').casefold()
+            for field in ('miasto_nazwa', 'aliases') if field in row.keys()
+        )]
     return render_template('towns.html', towns=rows, query=query, user=get_user_data())
 
 
+@app.route('/towns/new', defaults={'town_id': None})
 @app.route('/towns/<int:town_id>/edit')
 def edit_town(town_id):
-    if not get_user_data().get('is_admin'):
+    user = get_user_data()
+    if not user.get('is_admin'):
         abort(403)
-    town = get_db().execute(
-        'SELECT miasto_id, miasto_nazwa FROM miasta WHERE miasto_id = ?', (town_id,)
-    ).fetchone()
-    if town is None:
-        abort(404)
-    return render_template('town_edit.html', town=town, user=get_user_data())
+    town = None
+    if town_id is not None:
+        town = get_db().execute('SELECT * FROM miasta WHERE miasto_id = ?', (town_id,)).fetchone()
+        if town is None:
+            abort(404)
+    return render_template('town_edit.html', town=town, user=user)
 
 
-@app.route('/api/towns/<int:town_id>', methods=['PUT'])
-def update_town(town_id):
+@app.route('/api/towns/<int:town_id>', methods=['DELETE'])
+def delete_town(town_id):
     if not get_user_data().get('is_admin'):
-        return jsonify({'error': 'Edycja wymaga uprawnień administratora.'}), 403
-    data = request.get_json(silent=True)
-    name = data.get('miasto_nazwa') if isinstance(data, dict) else None
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 200:
-        return jsonify({'error': 'Podaj nazwę miejscowości o długości od 1 do 200 znaków.'}), 400
-    name = name.strip()
+        return jsonify(error='Usuwanie wymaga uprawnień administratora.'), 403
     try:
         conn = get_db()
         with conn:
             conn.execute('BEGIN IMMEDIATE')
-            if conn.execute('SELECT 1 FROM miasta WHERE miasto_id = ?', (town_id,)).fetchone() is None:
-                return jsonify({'error': 'Miejscowość nie istnieje.'}), 404
-            for row in conn.execute('SELECT miasto_nazwa FROM miasta WHERE miasto_id != ?', (town_id,)):
+            if conn.execute("""
+                SELECT 1 FROM wzory z JOIN wydanie w ON w.wzor_id = z.wzor_id
+                WHERE z.miasto_id = ? LIMIT 1
+            """, (town_id,)).fetchone():
+                return jsonify(error='Nie można usunąć miejscowości z przypisanymi pocztówkami.'), 409
+            if not conn.execute('SELECT 1 FROM miasta WHERE miasto_id = ?', (town_id,)).fetchone():
+                return jsonify(error='Miejscowość nie istnieje.'), 404
+            conn.execute('UPDATE wzory SET miasto_id = NULL WHERE miasto_id = ?', (town_id,))
+            conn.execute('DELETE FROM miasta WHERE miasto_id = ?', (town_id,))
+        return jsonify(success=True)
+    except sqlite3.Error:
+        app.logger.exception('Nie udało się usunąć miejscowości %s', town_id)
+        return jsonify(error='Nie udało się usunąć miejscowości.'), 500
+
+
+@app.route('/api/towns', methods=['POST'], defaults={'town_id': None})
+@app.route('/api/towns/<int:town_id>', methods=['PUT'])
+def update_town(town_id):
+    if not get_user_data().get('is_admin'):
+        return jsonify(error='Edycja wymaga uprawnień administratora.'), 403
+    data = request.get_json(silent=True)
+    name = data.get('miasto_nazwa') if isinstance(data, dict) else None
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 200:
+        return jsonify(error='Podaj nazwę miejscowości o długości od 1 do 200 znaków.'), 400
+    name = name.strip()
+    aliases = data.get('aliases', '')
+    if not isinstance(aliases, str):
+        return jsonify(error='Nazwy alternatywne muszą być tekstem.'), 400
+    creating = town_id is None
+    try:
+        conn = get_db()
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not creating and not conn.execute('SELECT 1 FROM miasta WHERE miasto_id = ?', (town_id,)).fetchone():
+                return jsonify(error='Miejscowość nie istnieje.'), 404
+            for row in conn.execute('SELECT miasto_nazwa FROM miasta WHERE miasto_id IS NOT ?', (town_id,)):
                 if (row['miasto_nazwa'] or '').strip().casefold() == name.casefold():
-                    return jsonify({'error': 'Miejscowość o tej nazwie już istnieje.'}), 409
-            conn.execute('UPDATE miasta SET miasto_nazwa = ? WHERE miasto_id = ?', (name, town_id))
-        return jsonify({'success': True})
+                    return jsonify(error='Miejscowość o tej nazwie już istnieje.'), 409
+            if creating:
+                town_id = conn.execute('INSERT INTO miasta (miasto_nazwa) VALUES (?)', (name,)).lastrowid
+            else:
+                conn.execute('UPDATE miasta SET miasto_nazwa = ? WHERE miasto_id = ?', (name, town_id))
+            if 'aliases' in data:
+                if 'aliases' not in {row['name'] for row in conn.execute('PRAGMA table_info(miasta)')}:
+                    conn.execute('ALTER TABLE miasta ADD COLUMN aliases TEXT')
+                conn.execute('UPDATE miasta SET aliases = ? WHERE miasto_id = ?', (aliases.strip() or None, town_id))
+        return jsonify(success=True, miasto_id=town_id), 201 if creating else 200
     except sqlite3.Error:
         app.logger.exception('Nie udało się zapisać miejscowości %s', town_id)
-        return jsonify({'error': 'Nie udało się zapisać miejscowości.'}), 500
+        return jsonify(error='Nie udało się zapisać miejscowości.'), 500
 
 
 @app.route('/cenzura')
@@ -598,12 +644,29 @@ def edit_censorship(mark_id):
     return render_template('censorship_edit.html', mark=mark, creating=creating, user=user, error=error), status
 
 
+@app.route('/statystyka')
+def statistics():
+    counts = get_db().execute("""
+        SELECT (SELECT COUNT(*) FROM wzory) AS patterns,
+               (SELECT COUNT(*) FROM wydanie) AS editions,
+               (SELECT COUNT(*) FROM wydawcy) AS publishers
+    """).fetchone()
+    return render_template('statistics.html', counts=counts, user=get_user_data())
+
+
+def author_signature_column(conn):
+    columns = {row['name'] for row in conn.execute('PRAGMA table_info(autorzy)')}
+    return 'aliases' if 'aliases' in columns else 'alias'
+
+
 @app.route('/photographers')
 def photographers():
     query = request.args.get('q', '').strip()
-    rows = get_db().execute(
-        'SELECT autorzy.autor_id, autor_nazwa, aliases, autor_lata, autor_url, count(*) autor_count '
-        'FROM autorzy JOIN wzory ON wzory.autor_id = autorzy.autor_id GROUP BY autorzy.autor_id '
+    conn = get_db()
+    signature = author_signature_column(conn)
+    rows = conn.execute(
+        f'SELECT autorzy.autor_id, autor_nazwa, {signature} AS aliases, autor_lata, autor_url, '
+        'COUNT(wzory.wzor_id) AS autor_count FROM autorzy LEFT JOIN wzory ON wzory.autor_id = autorzy.autor_id GROUP BY autorzy.autor_id '
         'ORDER BY autor_nazwa, autorzy.autor_id'
     ).fetchall()
     if query:
@@ -615,19 +678,26 @@ def photographers():
                            user=get_user_data())
 
 
+@app.route('/photographers/new', defaults={'author_id': None})
 @app.route('/photographers/<int:author_id>/edit')
 def edit_photographer(author_id):
-    if not get_user_data().get('is_admin'):
+    user = get_user_data()
+    if not user.get('is_admin'):
         abort(403)
-    author = get_db().execute(
-        'SELECT autor_id, autor_nazwa, aliases, autor_lata, autor_url '
-        'FROM autorzy WHERE autor_id = ?', (author_id,)
-    ).fetchone()
-    if author is None:
-        abort(404)
-    return render_template('photographer_edit.html', author=author, user=get_user_data())
+    author = None
+    if author_id is not None:
+        conn = get_db()
+        signature = author_signature_column(conn)
+        author = conn.execute(
+            f'SELECT autor_id, autor_nazwa, {signature} AS aliases, autor_lata, autor_url '
+            'FROM autorzy WHERE autor_id = ?', (author_id,)
+        ).fetchone()
+        if author is None:
+            abort(404)
+    return render_template('photographer_edit.html', author=author, user=user)
 
 
+@app.route('/api/photographers', methods=['POST'], defaults={'author_id': None})
 @app.route('/api/photographers/<int:author_id>', methods=['PUT'])
 def update_photographer(author_id):
     if not get_user_data().get('is_admin'):
@@ -636,9 +706,12 @@ def update_photographer(author_id):
     limits = {'autor_nazwa': 200, 'aliases': 200, 'autor_lata': 100, 'autor_url': 2048}
     if not isinstance(data, dict):
         return jsonify({'error': 'Oczekiwano obiektu JSON z danymi fotografa.'}), 400
+    if 'aliases' not in data and 'alias' in data:
+        data['aliases'] = data['alias']
+    creating = author_id is None
     values = {}
     for field, limit in limits.items():
-        value = data.get(field)
+        value = data.get(field, '' if creating else None)
         if not isinstance(value, str) or len(value.strip()) > limit:
             return jsonify({'error': f'Pole {field} musi być tekstem do {limit} znaków.'}), 400
         values[field] = value.strip()
@@ -656,16 +729,23 @@ def update_photographer(author_id):
             return jsonify({'error': 'Link do biogramu musi być poprawnym adresem HTTP lub HTTPS.'}), 400
     try:
         conn = get_db()
+        signature = author_signature_column(conn)
+        params = (values['autor_nazwa'], values['aliases'] or ('' if signature == 'aliases' else None),
+                  values['autor_lata'] or None, values['autor_url'] or None)
         with conn:
-            updated = conn.execute(
-                'UPDATE autorzy SET autor_nazwa = ?, aliases = ?, autor_lata = ?, autor_url = ? '
-                'WHERE autor_id = ?',
-                (values['autor_nazwa'], values['aliases'] or None,
-                 values['autor_lata'] or None, values['autor_url'] or None, author_id),
-            )
-            if updated.rowcount != 1:
-                return jsonify({'error': 'Fotograf nie istnieje.'}), 404
-        return jsonify({'success': True})
+            if creating:
+                author_id = conn.execute(
+                    f'INSERT INTO autorzy (autor_nazwa, {signature}, autor_lata, autor_url) VALUES (?, ?, ?, ?)',
+                    params,
+                ).lastrowid
+            else:
+                updated = conn.execute(
+                    f'UPDATE autorzy SET autor_nazwa = ?, {signature} = ?, autor_lata = ?, autor_url = ? '
+                    'WHERE autor_id = ?', (*params, author_id),
+                )
+                if updated.rowcount != 1:
+                    return jsonify(error='Fotograf nie istnieje.'), 404
+        return jsonify(success=True, autor_id=author_id), 201 if creating else 200
     except sqlite3.Error:
         app.logger.exception('Nie udało się zapisać fotografa %s', author_id)
         return jsonify({'error': 'Nie udało się zapisać danych fotografa.'}), 500
@@ -879,8 +959,7 @@ def import_cards():
                 next_id = max(existing_max, disk_max) + 1
                 if next_id + 2 * len(pairs) - 1 > SQLITE_MAX_INTEGER:
                     raise ValueError('Brak wolnych numerów skanów.')
-                author_columns = {row['name'] for row in conn.execute('PRAGMA table_info(autorzy)')}
-                alias = 'aliases' if 'aliases' in author_columns else 'alias'
+                alias = author_signature_column(conn)
                 authors = conn.execute(f'SELECT autor_id, {alias} FROM autorzy').fetchall()
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
