@@ -45,6 +45,43 @@ class CatalogTest(unittest.TestCase):
             'files': [(io.BytesIO((self.images / '1.jpg').read_bytes()), name) for name in names],
         })
 
+    def test_crop_scan(self):
+        path = '/api/card/1/scan/1/crop'
+        data = dict(width=240, height=144, left=20, top=10, right=180, bottom=90)
+        scan = self.images / '1.jpg'
+        original = scan.read_bytes()
+        reverse = (self.images / '2.jpg').read_bytes()
+        self.assertEqual(self.client.post(path, json=data).status_code, 403)
+        self.login('demo-admin')
+        self.assertEqual(self.client.post('/api/card/2/scan/1/crop', json=data).status_code, 404)
+        for value in [-1, 180, 181, True, 1.5]:
+            self.assertEqual(self.client.post(path, json={**data, 'left': value}).status_code, 400)
+        self.client.get('/images/1_mini.jpg').close()
+        self.assertEqual(self.client.post(path, json=data).status_code, 200)
+        with Image.open(scan) as result:
+            self.assertEqual(result.size, (160, 80))
+        thumb = self.client.get('/images/1_mini.jpg')
+        with Image.open(io.BytesIO(thumb.data)) as result:
+            self.assertEqual(result.size, (120, 60))
+        thumb.close()
+        self.assertEqual(self.client.post(path, json=data).status_code, 409)
+        first = scan.read_bytes()
+        data.update(width=160, height=80, right=140, bottom=70)
+        self.assertEqual(self.client.post(path, json=data).status_code, 200)
+        backups = [p.read_bytes() for p in (self.images / 'backups').glob('1_*.jpg')]
+        self.assertCountEqual(backups, [original, first])
+        self.assertEqual((self.images / '2.jpg').read_bytes(), reverse)
+
+    def test_crop_backup_failure(self):
+        self.login('demo-admin')
+        scan = self.images / '2.jpg'
+        original = scan.read_bytes()
+        data = dict(width=240, height=144, left=0, top=0, right=150, bottom=100)
+        with patch('server.os.link', side_effect=OSError), self.assertLogs(server.app.logger):
+            self.assertEqual(self.client.post('/api/card/1/scan/2/crop', json=data).status_code, 500)
+        self.assertEqual(scan.read_bytes(), original)
+        self.assertFalse(list(self.images.glob('tmp*')))
+
     def test_censorship_catalog(self):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO cenzura VALUES (2, 'A-43', '1961', '1968')")

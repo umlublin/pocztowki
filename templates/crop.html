@@ -1,0 +1,98 @@
+<style>
+    #imagesContainer:not(.editing) .crop-button { display:none }
+    .crop-button { margin-top:12px }
+    #cropDialog { border:0; border-radius:10px; text-align:center; color:#263849 }
+    #cropDialog::backdrop { background:#091624cc }
+    #cropDialog h2 { margin:0 }
+    #cropStage { position:relative; width:fit-content; margin:auto; overflow:hidden;
+                 cursor:crosshair; touch-action:none; user-select:none }
+    #cropStage img { display:block; max-width:85vw; max-height:65vh }
+    #cropBox { position:absolute; pointer-events:none; box-shadow:0 0 0 100vmax #08152599;
+               outline:2px solid #fff; outline-offset:-2px; background:transparent }
+    #cropDialog button:disabled { opacity:.5; cursor:default }
+</style>
+<dialog id="cropDialog" aria-labelledby="cropTitle">
+    <h2 id="cropTitle"></h2>
+    <p>Przeciągnij po skanie, aby zaznaczyć pocztówkę. Ponowne przeciągnięcie zmieni kadr.</p>
+    <div id="cropStage">
+        <img alt="Skan do przycięcia" draggable="false">
+        <div id="cropBox" hidden></div>
+    </div>
+    <p id="cropStatus" role="status"></p>
+    <button class="btn-save" disabled>Przytnij i zapisz</button>
+    <button class="btn-cancel">Anuluj</button>
+</dialog>
+<script>
+function openCrop(image, id, cardId) {
+    const dialog = document.getElementById('cropDialog');
+    const stage = document.getElementById('cropStage');
+    const box = document.getElementById('cropBox');
+    const status = document.getElementById('cropStatus');
+    const save = dialog.querySelector('.btn-save');
+    const cancel = dialog.querySelector('.btn-cancel');
+    const width = image.naturalWidth, height = image.naturalHeight;
+    let start, selection, saving = false;
+    document.getElementById('cropTitle').textContent = 'Kadrowanie — ' + image.alt;
+    stage.querySelector('img').src = image.src;
+    box.hidden = save.disabled = true;
+    cancel.disabled = false;
+    status.textContent = 'Zapis kadru jest niezależny od edycji opisu. Serwer zachowa kopię skanu.';
+    dialog.showModal();
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = event => { if (saving) event.preventDefault(); };
+
+    function point(event) {
+        const rect = stage.getBoundingClientRect();
+        const clamp = value => Math.max(0, Math.min(1, value));
+        return {
+            x: Math.round(width * clamp((event.clientX - rect.left) / rect.width)),
+            y: Math.round(height * clamp((event.clientY - rect.top) / rect.height))
+        };
+    }
+    function draw(event) {
+        if (!start || !stage.hasPointerCapture(event.pointerId)) return;
+        const {x, y} = point(event);
+        const left = Math.min(start.x, x), top = Math.min(start.y, y);
+        const w = Math.abs(start.x - x), h = Math.abs(start.y - y);
+        selection = {width, height, left, top, right:left + w, bottom:top + h};
+        Object.assign(box.style, {
+            left: left / width * 100 + '%', top: top / height * 100 + '%',
+            width: w / width * 100 + '%', height: h / height * 100 + '%'
+        });
+        box.hidden = !w || !h;
+        save.disabled = box.hidden || (w === width && h === height);
+        status.textContent = w + ' × ' + h + ' px · Serwer zachowa kopię skanu.';
+    }
+    stage.onpointerdown = event => {
+        if (saving || !event.isPrimary || event.button !== 0) return;
+        stage.setPointerCapture(event.pointerId);
+        start = point(event);
+        draw(event);
+    };
+    stage.onpointermove = draw;
+    stage.onpointerup = event => {
+        if (event.isPrimary) { draw(event); start = null; }
+    };
+    stage.onpointercancel = () => { start = null; };
+    save.onclick = async () => {
+        saving = save.disabled = cancel.disabled = true;
+        status.textContent = 'Zapisywanie kopii i kadru…';
+        try {
+            const response = await fetch('/api/card/' + cardId + '/scan/' + id + '/crop', {
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(selection)
+            });
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                throw new Error(data.error || 'Nie udało się zapisać kadru.');
+            }
+            if (!image.isConnected) return;
+            image.src = '/images/' + id + '.jpg?v=' + Date.now();
+            dialog.close();
+        } catch (error) {
+            if (!image.isConnected) return;
+            status.textContent = error.message;
+            saving = save.disabled = cancel.disabled = false;
+        }
+    };
+}
+</script>

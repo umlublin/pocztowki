@@ -10,7 +10,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from os import environ as env
 from flask import Flask, url_for, redirect, render_template, request, g, send_from_directory, abort, jsonify,session
-from PIL import Image
+from PIL import Image, ImageOps
+from threading import Lock
+from time import time_ns
 from waitress import serve
 from dotenv import find_dotenv, load_dotenv
 
@@ -156,6 +158,56 @@ def send_icons(path):
 def serve_original_image(img_id):
     """Serwuje pełny obrazek"""
     return send_from_directory(IMAGE_FOLDER, f"{img_id}.jpg")
+
+
+crop_lock = Lock()
+
+
+@app.route('/api/card/<int:wydanie_id>/scan/<int:img_id>/crop', methods=['POST'])
+def crop_scan(wydanie_id, img_id):
+    if not get_user_data().get('is_admin'):
+        abort(403)
+    data = request.get_json(silent=True)
+    fields = ('width', 'height', 'left', 'top', 'right', 'bottom')
+    if not isinstance(data, dict) or any(type(data.get(k)) is not int for k in fields):
+        return jsonify(error='Nieprawidłowe współrzędne kadru.'), 400
+    width, height, left, top, right, bottom = (data[k] for k in fields)
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height) or (
+            right - left == width and bottom - top == height):
+        return jsonify(error='Zaznacz fragment skanu.'), 400
+    card = get_db().execute(
+        'SELECT awers_id, rewers_id FROM wydanie WHERE wydanie_id = ?', (wydanie_id,)
+    ).fetchone()
+    if not card or img_id not in tuple(card):
+        abort(404)
+
+    path = Path(IMAGE_FOLDER) / f'{img_id}.jpg'
+    with crop_lock:
+        if not path.is_file():
+            abort(404)
+        temp_path = None
+        try:
+            with Image.open(path) as source:
+                image = ImageOps.exif_transpose(source)
+                if image.size != (width, height):
+                    return jsonify(error='Skan się zmienił. Odśwież stronę i zaznacz kadr ponownie.'), 409
+                cropped = image.crop((left, top, right, bottom)).convert('RGB')
+                with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+                    temp_path = Path(temp.name)
+                    cropped.save(temp, 'JPEG', quality=97, subsampling=0,
+                                 dpi=image.info.get('dpi', (72, 72)))
+            backups = path.parent / 'backups'
+            backups.mkdir(mode=0o700, exist_ok=True)
+            # Zachowaj stary plik przed atomową podmianą, bez nadpisywania kopii.
+            os.link(path, backups / f'{img_id}_{time_ns()}.jpg')
+            os.replace(temp_path, path)
+        except (OSError, Image.DecompressionBombError):
+            app.logger.exception('Błąd kadrowania skanu %s', img_id)
+            return jsonify(error='Nie udało się zapisać kopii lub kadru. Skan pozostał bez zmian.'), 500
+        finally:
+            if temp_path:
+                temp_path.unlink(missing_ok=True)
+    return jsonify(success=True)
 
 
 @app.route('/images/<int:img_id>_mini.jpg')
