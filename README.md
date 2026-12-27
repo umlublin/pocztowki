@@ -74,12 +74,9 @@ Można ją bezpiecznie powtórzyć. Wykonaj ją przed wejściem na nową listę 
 
 ### Miejscowości
 
-Odnośnik „Miejscowości” prowadzi do publicznej listy `/towns` z wyszukiwaniem po
-nazwie (bez rozróżniania wielkości liter). Nazwa prowadzi do pocztówek wybranej
-miejscowości. Administrator może zmienić `miasto_nazwa` w tabeli `miasta`.
-Zapis zachowuje identyfikator i powiązania z wzorami oraz odrzuca pustą nazwę,
-nazwę dłuższą niż 200 znaków i duplikat nazwy innej miejscowości.
-Nie jest wymagana migracja bazy danych.
+Lista `/towns` pokazuje liczbę wydań przy każdej miejscowości. Kliknięcie nazwy otwiera jej pocztówki. Wyszukiwarka obejmuje nazwę główną i alternatywne nazwy z pola `miasta.aliases`, bez rozróżniania wielkości liter.
+
+Administrator może dodać miejscowość, zmienić jej nazwę i wpisać dawne nazwy, warianty pisowni lub skróty oddzielone przecinkami. Jeśli kolumny `aliases` brakuje, aplikacja doda ją przy pierwszym zapisie tego pola. Usunięcie jest możliwe tylko przy zerowej liczbie pocztówek. Wzory bez wydań pozostają w bazie bez przypisanej miejscowości.
 
 ### Pocztówki
 

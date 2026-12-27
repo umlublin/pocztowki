@@ -238,6 +238,42 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM wzory').fetchone()[0], 2)
         self.assertEqual({path.name for path in self.images.glob('*.jpg')}, {'1.jpg', '2.jpg'})
 
+    def test_town_create_aliases_and_delete(self):
+        data = {'miasto_nazwa': 'Wrocław', 'aliases': ' Breslau, Wroc. '}
+        self.assertEqual(self.client.get('/towns/new').status_code, 403)
+        self.assertEqual(self.client.post('/api/towns', json=data).status_code, 403)
+        self.assertEqual(self.client.delete('/api/towns/1').status_code, 403)
+        self.login('demo-admin')
+        self.assertEqual(self.client.get('/towns/new').status_code, 200)
+        created = self.client.post('/api/towns', json=data)
+        self.assertEqual(created.status_code, 201)
+        town_id = created.get_json()['miasto_id']
+        path = f'/api/towns/{town_id}'
+        self.assertEqual(self.client.post('/api/towns', json=data).status_code, 409)
+        page = self.client.get('/towns?q=BRESLAU').get_data(as_text=True)
+        self.assertIn('Wrocław</a> (0)', page)
+        self.assertIn(f'data-delete="{path}"', page)
+        self.assertNotIn('Lublin</a>', page)
+        self.assertEqual(self.client.put(path, json={'miasto_nazwa': 'Wrocław'}).status_code, 200)
+        self.assertIn('value="Breslau, Wroc."', self.client.get(f'/towns/{town_id}/edit').get_data(as_text=True))
+        self.assertEqual(self.client.put(path, json={**data, 'aliases': ''}).status_code, 200)
+        self.assertNotIn('Wrocław', self.client.get('/towns?q=Breslau').get_data(as_text=True))
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO wzory VALUES (3, 'Park', 'C1', ?, 1, 1)", (town_id,))
+        self.assertEqual(self.client.delete(path).status_code, 200)
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT miasto_id FROM wzory WHERE wzor_id=3').fetchone(), (None,))
+
+    def test_town_counts_and_delete_guard(self):
+        self.login('demo-admin')
+        page = self.client.get('/towns').get_data(as_text=True)
+        self.assertIn('Lublin</a> (10)', page)
+        self.assertIn('Kraków</a> (2)', page)
+        self.assertNotIn('data-delete="/api/towns/1"', page)
+        self.assertEqual(self.client.delete('/api/towns/1').status_code, 409)
+        self.assertEqual(len(self.client.get('/api/search?miasto_id=1').get_json()), 10)
+
     def test_town_permissions_and_shared_data(self):
         data = {'miasto_nazwa': ' Nowy Lublin '}
         self.assertEqual(self.client.get('/towns').status_code, 200)
