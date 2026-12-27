@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from os import environ as env
-from flask import Flask, redirect, render_template, request, g, send_from_directory, abort, jsonify,session
+from flask import Flask, url_for, redirect, render_template, request, g, send_from_directory, abort, jsonify,session
 from PIL import Image
 from waitress import serve
 from dotenv import find_dotenv, load_dotenv
@@ -447,6 +447,57 @@ def update_town(town_id):
     except sqlite3.Error:
         app.logger.exception('Nie udało się zapisać miejscowości %s', town_id)
         return jsonify({'error': 'Nie udało się zapisać miejscowości.'}), 500
+
+
+@app.route('/cenzura')
+def censorship():
+    query = request.args.get('q', '').strip()
+    marks = get_db().execute("""
+        SELECT c.*, COUNT(w.wydanie_id) AS card_count
+        FROM cenzura c LEFT JOIN wydanie w ON w.cenzura_id = c.cenzura_id
+        GROUP BY c.cenzura_id
+        ORDER BY c.cenzura_numer COLLATE NOCASE, c.year_from, c.cenzura_id
+    """).fetchall()
+    if query:
+        marks = [mark for mark in marks if query.casefold() in mark['cenzura_numer'].casefold()]
+    return render_template('censorship.html', marks=marks, query=query, user=get_user_data())
+
+
+@app.route('/cenzura/<int:mark_id>/edit', methods=['GET', 'POST'])
+def edit_censorship(mark_id):
+    user = get_user_data()
+    if not user.get('is_admin'):
+        abort(403)
+    conn = get_db()
+    mark = conn.execute('SELECT * FROM cenzura WHERE cenzura_id = ?', (mark_id,)).fetchone()
+    if mark is None:
+        abort(404)
+    error = None
+    status = 200
+    if request.method == 'POST':
+        mark = {key: request.form.get(key, '').strip()
+                for key in ('cenzura_numer', 'year_from', 'year_to')}
+        start, end = mark['year_from'], mark['year_to']
+        status = 400
+        if not mark['cenzura_numer']:
+            error = 'Podaj numer cenzury.'
+        elif not re.fullmatch('[0-9]{4}', start) or (end and not re.fullmatch('[0-9]{4}', end)):
+            error = 'Podaj rok początkowy i opcjonalnie końcowy w formacie RRRR.'
+        elif end and end < start:
+            error = 'Rok końcowy nie może być wcześniejszy niż początkowy.'
+        else:
+            try:
+                with conn:
+                    conn.execute(
+                        'UPDATE cenzura SET cenzura_numer = ?, year_from = ?, year_to = ? WHERE cenzura_id = ?',
+                        (mark['cenzura_numer'], start, end or None, mark_id),
+                    )
+                return redirect(url_for('censorship'))
+            except sqlite3.Error:
+                app.logger.exception('Nie udało się zapisać znaku cenzury %s', mark_id)
+                error = 'Nie udało się zapisać zmian.'
+                status = 500
+    return render_template('censorship_edit.html', mark=mark, user=user, error=error), status
 
 
 @app.route('/photographers')

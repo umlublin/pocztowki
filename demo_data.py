@@ -24,7 +24,7 @@ def create_demo_data(root):
                 alias TEXT
             );
             CREATE TABLE wydawcy (wydawca_id INTEGER PRIMARY KEY, wydawca_nazwa TEXT);
-            CREATE TABLE cenzura (cenzura_id INTEGER PRIMARY KEY, cenzura_numer TEXT);
+            CREATE TABLE cenzura (cenzura_id INTEGER PRIMARY KEY, cenzura_numer TEXT, year_from TEXT NOT NULL, year_to TEXT);
             CREATE TABLE wzory (
                 wzor_id INTEGER PRIMARY KEY, wzor_opis TEXT, wzor_numer TEXT,
                 miasto_id INTEGER REFERENCES miasta, autor_id INTEGER REFERENCES autorzy,
@@ -39,7 +39,7 @@ def create_demo_data(root):
             INSERT INTO miasta VALUES (1, 'Lublin', TRUE), (2, 'Kraków', FALSE);
             INSERT INTO autorzy (autor_id, autor_nazwa) VALUES (1, 'Jan Kowalski'), (2, 'Anna Nowak');
             INSERT INTO wydawcy VALUES (1, 'Wydawca demonstracyjny');
-            INSERT INTO cenzura VALUES (1, 'D1');
+            INSERT INTO cenzura VALUES (1, 'D1', '1960', NULL);
             INSERT INTO wzory VALUES (1, 'Panorama Lublina', 'A1', 1, 1, 1),
                                      (2, 'Rynek w Krakowie', 'B1', 2, 2, 1);
         """)
