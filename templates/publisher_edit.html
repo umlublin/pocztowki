@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% set title = 'Edycja wydawcy' if publisher else 'Dodaj wydawcę' %}
+    <title>{{ title }} — Repozytorium Pocztówek</title>
+    {% include 'photographers_style.html' %}
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <a href="{{ url_for('publishers') }}">← Lista wydawców</a>
+    <h1>{{ title }}</h1>
+    {% if publisher %}<p>Zmiana skrótu obejmie wszystkie wzory wydawcy. Przy kolejnych importach użyj nowego skrótu.</p>{% endif %}
+    <form id="publisher-form" action="{{ url_for('save_publisher', id=publisher.wydawca_id if publisher else none) }}">
+        {% for field, label in [('wydawca_id', 'Skrót do importu'), ('wydawca_key', 'Numer dokładnie jak na pocztówce'), ('wydawca_nazwa', 'Nazwa wydawcy')] %}
+        <div class="field">
+            <label for="{{ field }}">{{ label }}</label>
+            <input id="{{ field }}" name="{{ field }}" value="{{ publisher[field] or '' }}" required>
+        </div>
+        {% endfor %}
+        {% for field, label in [('wydawca_rok_od', 'Od roku'), ('wydawca_rok_do', 'Do roku')] %}
+        <div class="field">
+            <label for="{{ field }}">{{ label }} (opcjonalnie)</label>
+            <input id="{{ field }}" name="{{ field }}" type="number" min="1000" max="9999" value="{{ publisher[field] or '' }}">
+        </div>
+        {% endfor %}
+        <div class="actions">
+            <button type="submit">{{ 'Zapisz zmiany' if publisher else 'Dodaj wydawcę' }}</button>
+            <a href="{{ url_for('publishers') }}">Anuluj</a>
+        </div>
+        <p id="save-status" role="status"></p>
+    </form>
+</main>
+<script>
+    const form = document.getElementById('publisher-form');
+    form.onsubmit = async event => {
+        event.preventDefault();
+        const button = form.querySelector('button');
+        button.disabled = true;
+        try {
+            const response = await fetch(form.action, {
+                method: '{{ "PUT" if publisher else "POST" }}',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(Object.fromEntries(new FormData(form)))
+            });
+            if (!response.ok) throw new Error((await response.json()).error);
+            location.assign({{ url_for('publishers')|tojson }});
+        } catch (error) {
+            document.getElementById('save-status').textContent = error.message;
+            button.disabled = false;
+        }
+    };
+</script>
+</body>
+</html>

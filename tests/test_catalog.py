@@ -193,7 +193,7 @@ class CatalogTest(unittest.TestCase):
             db.execute("INSERT INTO autorzy (autor_id, autor_nazwa, aliases) VALUES (1, 'Edward Hartwig', 'E.Hartwig')")
             db.execute("""INSERT INTO miasta (miasto_id, miasto_nazwa, "default")
                           VALUES (1, 'Lublin', 1), (3, 'Puławy', 0)""")
-            db.execute("INSERT INTO wydawcy VALUES ('27', 'W27', 'Wydawca')")
+            db.execute("INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa) VALUES ('27', 'W27', 'Wydawca')")
             db.execute("INSERT INTO cenzura (cenzura_id, cenzura_numer, year_from) VALUES (2, 'A-43', '1960')")
         (self.images / '9.jpg').write_bytes(b'existing scan')
         response = self.post_scans(
@@ -237,6 +237,50 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM wydanie').fetchone()[0], 12)
             self.assertEqual(db.execute('SELECT count(*) FROM wzory').fetchone()[0], 2)
         self.assertEqual({path.name for path in self.images.glob('*.jpg')}, {'1.jpg', '2.jpg'})
+
+    def test_publisher_management(self):
+        data = dict(wydawca_id='007', wydawca_key='P. 07', wydawca_nazwa='Nowy wydawca',
+                    wydawca_rok_od='1950', wydawca_rok_do=1970)
+        api = '/api/publishers'
+        self.assertIn('Wydawca demonstracyjny</a> (12)', self.client.get('/publishers').get_data(as_text=True))
+        self.assertNotIn(b'/publishers/new', self.client.get('/publishers').data)
+        self.assertEqual(self.client.get('/publishers/new').status_code, 403)
+        self.assertEqual(self.client.post(api, json=data).status_code, 403)
+        self.assertEqual(self.client.put(api + '?id=1', json=data).status_code, 403)
+        self.assertEqual(self.client.delete(api + '?id=1').status_code, 403)
+        self.login('demo-admin')
+        for change in ({'wydawca_rok_do': 1949}, {'wydawca_id': ''}, {'wydawca_key': ' '},
+                       {'wydawca_nazwa': ''}, {'wydawca_rok_od': 'abc'}):
+            self.assertEqual(self.client.post(api, json={**data, **change}).status_code, 400)
+        self.assertEqual(self.client.post(api, json=data).status_code, 201)
+        self.assertEqual(self.client.post(api, json=data).status_code, 409)
+        page = self.client.get('/publishers?q=p.+07').get_data(as_text=True)
+        self.assertIn('Nowy wydawca</a> (0)', page)
+        self.assertIn('data-delete="/api/publishers?id=007"', page)
+        self.assertEqual(self.client.put(api + '?id=1', json=data).status_code, 409)
+        self.assertEqual(self.client.delete(api + '?id=007').status_code, 200)
+        self.assertEqual(self.client.delete(api + '?id=007').status_code, 404)
+        self.assertEqual(self.client.put(api + '?id=1', json=data).status_code, 200)
+        self.assertEqual(self.client.delete(api + '?id=007').status_code, 409)
+        self.assertNotIn(b'data-delete="/api/publishers?id=007"', self.client.get('/publishers').data)
+        self.assertEqual(self.client.get('/api/search?wydawca_id=1').get_json(), [])
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT wydawca_rok_od, wydawca_rok_do FROM wydawcy').fetchone(),
+                             (1950, 1970))
+            self.assertEqual(db.execute('SELECT DISTINCT wydawca_id FROM wzory').fetchall(), [('007',)])
+        self.assertEqual(self.client.put('/api/card/1', json={**self.edit, 'wydawca_id': '007'}).status_code, 200)
+        cards = self.client.get('/api/search?wydawca_id=007').get_json()
+        self.assertEqual({c['wydawca_wzor_numer'] for c in cards}, {'P. 07-A1', 'P. 07-B1'})
+        self.assertEqual(self.client.get('/api/card/1').get_json()['wydawca_key'], 'P. 07')
+
+    def test_publisher_delete_preserves_unused_patterns(self):
+        self.login('demo-admin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO wydawcy VALUES ('ABC', 'A.B.C.', 'Test', NULL, NULL)")
+            db.execute("INSERT INTO wzory VALUES (3, 'Park', 'C1', 1, 1, 'ABC')")
+        self.assertEqual(self.client.delete('/api/publishers?id=ABC').status_code, 200)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT wydawca_id FROM wzory WHERE wzor_id=3').fetchone(), ('',))
 
     def test_town_create_aliases_and_delete(self):
         data = {'miasto_nazwa': 'Wrocław', 'aliases': ' Breslau, Wroc. '}

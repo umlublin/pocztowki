@@ -42,7 +42,6 @@ SQLITE_MAX_INTEGER = 2**63 - 1
 EDITABLE_DICTIONARIES = {
     'miasta': ('miasto_id', 'miasto_nazwa'),
     'autorzy': ('autor_id', 'autor_nazwa'),
-    'wydawcy': ('wydawca_id', 'wydawca_nazwa'),
 }
 
 file_handler = RotatingFileHandler(os.path.join(env.get("LOG_ROOT", "./"), "pocztowka_app.log"), maxBytes=1024000, backupCount=10)
@@ -355,7 +354,7 @@ def api_search():
                  wz.wzor_opis, \
                  wz.wydawca_id, \
                  wz.wzor_numer, \
-                 (coalesce(wz.wydawca_id, '') || '-' || coalesce(wz.wzor_numer, '')) as wydawca_wzor_numer, \
+                 (coalesce(pub.wydawca_key, '') || '-' || coalesce(wz.wzor_numer, '')) as wydawca_wzor_numer, \
                  wz.wzor_opis, \
                  m.miasto_nazwa, \
                  a.autor_nazwa
@@ -427,7 +426,7 @@ def api_card_detail(wydanie_id):
                  a.autor_lata, \
                  a.autor_url, \
                  c.cenzura_numer, \
-                 pub.wydawca_nazwa
+                 pub.wydawca_key, pub.wydawca_nazwa
           FROM wydanie wyd
                    LEFT JOIN wzory wz ON wyd.wzor_id = wz.wzor_id
                    LEFT JOIN miasta m ON wz.miasto_id = m.miasto_id
@@ -454,6 +453,119 @@ def read_card_integer(data, field, minimum, empty_value):
     if type(value) is not int or not minimum <= value <= SQLITE_MAX_INTEGER:
         raise ValueError(f'Nieprawidłowa wartość pola {field}.')
     return value
+
+
+@app.route('/publishers')
+def publishers():
+    query = request.args.get('q', '').strip()
+    rows = get_db().execute("""
+        SELECT p.*, COUNT(w.wydanie_id) AS card_count
+        FROM wydawcy p
+        LEFT JOIN wzory z ON z.wydawca_id = p.wydawca_id
+        LEFT JOIN wydanie w ON w.wzor_id = z.wzor_id
+        GROUP BY p.wydawca_id
+        ORDER BY p.wydawca_nazwa, p.wydawca_id
+    """).fetchall()
+    if query:
+        term = query.casefold()
+        rows = [row for row in rows if any(term in str(row[k]).casefold()
+                for k in ('wydawca_id', 'wydawca_key', 'wydawca_nazwa'))]
+    return render_template('publishers.html', publishers=rows, query=query, user=get_user_data())
+
+
+@app.route('/publishers/new', defaults={'creating': True})
+@app.route('/publishers/edit', defaults={'creating': False})
+def edit_publisher(creating):
+    user = get_user_data()
+    if not user.get('is_admin'):
+        abort(403)
+    publisher = None
+    if not creating:
+        publisher = get_db().execute('SELECT * FROM wydawcy WHERE wydawca_id = ?',
+                                     (request.args.get('id'),)).fetchone()
+        if publisher is None:
+            abort(404)
+    return render_template('publisher_edit.html', publisher=publisher, user=user)
+
+
+def publisher_values(data):
+    if not isinstance(data, dict):
+        raise ValueError('Brak danych wydawcy.')
+    values = {}
+    for key in ('wydawca_id', 'wydawca_key', 'wydawca_nazwa'):
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError('Podaj skrót, numer z pocztówki i nazwę wydawcy.')
+        values[key] = value.strip()
+    if re.search(r'[\s%#@+\-]', values['wydawca_id']):
+        raise ValueError('Skrót do importu nie może zawierać spacji ani znaków - % # @ +.')
+    for key in ('wydawca_rok_od', 'wydawca_rok_do'):
+        year = data.get(key)
+        if year in (None, ''):
+            values[key] = None
+        elif re.fullmatch(r'[1-9][0-9]{3}', str(year)):
+            values[key] = int(year)
+        else:
+            raise ValueError('Podaj czterocyfrowy rok lub pozostaw pole puste.')
+    if (values['wydawca_rok_od'] and values['wydawca_rok_do']
+            and values['wydawca_rok_od'] > values['wydawca_rok_do']):
+        raise ValueError('Rok końcowy nie może być wcześniejszy niż początkowy.')
+    return values
+
+
+@app.route('/api/publishers', methods=['POST', 'PUT', 'DELETE'])
+def save_publisher():
+    if not get_user_data().get('is_admin'):
+        return jsonify(error='Wymagane są uprawnienia administratora.'), 403
+    old_id = request.args.get('id')
+    conn = get_db()
+    try:
+        if request.method != 'DELETE':
+            values = publisher_values(request.get_json(silent=True))
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if request.method != 'POST' and not conn.execute(
+                'SELECT 1 FROM wydawcy WHERE wydawca_id = ?', (old_id,)
+            ).fetchone():
+                return jsonify(error='Wydawca nie istnieje.'), 404
+            if request.method == 'DELETE':
+                if conn.execute("""
+                    SELECT 1 FROM wzory z JOIN wydanie w ON w.wzor_id = z.wzor_id
+                    WHERE z.wydawca_id = ? LIMIT 1
+                """, (old_id,)).fetchone():
+                    return jsonify(error='Nie można usunąć wydawcy z przypisanymi pocztówkami.'), 409
+                # W schemacie katalogu wydawca_id jest NOT NULL. Pusty skrót jest zarezerwowany.
+                conn.execute("UPDATE wzory SET wydawca_id = '' WHERE wydawca_id = ?", (old_id,))
+                conn.execute('DELETE FROM wydawcy WHERE wydawca_id = ?', (old_id,))
+                return jsonify(success=True)
+
+            columns = {row['name'] for row in conn.execute('PRAGMA table_info(wydawcy)')}
+            for column in ('wydawca_rok_od', 'wydawca_rok_do'):
+                if column not in columns:
+                    conn.execute(f'ALTER TABLE wydawcy ADD COLUMN {column} INTEGER')
+            if request.method == 'POST':
+                conn.execute("""
+                    INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa, wydawca_rok_od, wydawca_rok_do)
+                    VALUES (:wydawca_id, :wydawca_key, :wydawca_nazwa, :wydawca_rok_od, :wydawca_rok_do)
+                """, values)
+            else:
+                conn.execute('PRAGMA defer_foreign_keys = ON')
+                conn.execute("""
+                    UPDATE wydawcy SET wydawca_id = :wydawca_id, wydawca_key = :wydawca_key,
+                        wydawca_nazwa = :wydawca_nazwa, wydawca_rok_od = :wydawca_rok_od,
+                        wydawca_rok_do = :wydawca_rok_do WHERE wydawca_id = :old_id
+                """, {**values, 'old_id': old_id})
+                if old_id != values['wydawca_id']:
+                    conn.execute('UPDATE wzory SET wydawca_id = ? WHERE wydawca_id = ?',
+                                 (values['wydawca_id'], old_id))
+        return jsonify(values), 201 if request.method == 'POST' else 200
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except sqlite3.IntegrityError:
+        return jsonify(error='Skrót, numer z pocztówki lub nazwa wydawcy są już zajęte.'), 409
+    except sqlite3.Error:
+        app.logger.exception('Błąd zapisu wydawcy')
+        return jsonify(error='Nie udało się zapisać zmian.'), 500
 
 
 @app.route('/towns')
@@ -785,8 +897,12 @@ def api_card_update(wydanie_id):
             edition_values['wydanie_cenzura'] = data['wydanie_cenzura']
         references = {
             field: read_card_integer(data, field, 0, None)
-            for field, _ in reference_fields
+            for field, _ in reference_fields if field != 'wydawca_id'
         }
+        publisher = data['wydawca_id']
+        if type(publisher) not in (str, int) or not str(publisher).strip():
+            raise ValueError('Wybierz wydawcę.')
+        references['wydawca_id'] = str(publisher).strip()
     except KeyError as error:
         return jsonify({'error': f'Brak wymaganego pola {error.args[0]}.'}), 400
     except ValueError as error:
