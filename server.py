@@ -31,6 +31,14 @@ DATA_ROOT = os.path.abspath(env.get("DATA_ROOT", "."))
 
 admins = {sid for sid in (env.get('ADMIN_SID'), env.get('ADMIN_SID_BACKUP')) if sid}
 
+# Wspólna lista tagów do wyszukiwania i edycji pocztówek.
+AVAILABLE_TAGS = [
+    'panorama',
+    'kolor',
+    'ramka',
+    'lotnicze',
+]
+
 SEARCH_SORT_FIELDS = {
     'wydanie_rok': ('Rok wydania', 'wyd.wydanie_rok'),
     'wzor_numer': ('Numer', 'wz.wzor_numer'),
@@ -275,7 +283,7 @@ def api_filters():
         'autorzy': authors,
         'wydawcy': publishers,
         'cenzura': cenzura,
-        'tagi': ['panorama', 'kolor', 'ramka', 'lotnicze'],
+        'tagi': AVAILABLE_TAGS,
         'sort': [{'field_id': key, 'field_name': label}
                  for key, (label, _) in SEARCH_SORT_FIELDS.items()]
     })
@@ -1137,13 +1145,12 @@ def import_cards():
         return jsonify({'error': 'Nie udało się zapisać importu.'}), 500
 
 
-# --- Widoki HTML (Statyczne kontenery) ---
+# --- Widoki HTML ---
 
 
 @app.route('/')
 def index():
-    # Nie przekazujemy już danych, frontend je sobie pobierze
-    return render_template('index.html', user=get_user_data())
+    return render_template('index.html', user=get_user_data(), tags=AVAILABLE_TAGS)
 
 
 @app.route('/view/<int:card_id>')

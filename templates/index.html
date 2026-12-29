@@ -129,7 +129,12 @@
             </select>
             <input type="hidden" name="wzor_numer">
             <input type="number" name="rok" min="0" step="1" placeholder="Rok wydania" aria-label="Rok wydania">
-            <input type="text" name="tag" placeholder="Tag" aria-label="Tag">
+            <select id="tag" name="tag" aria-label="Tag">
+                <option value="">-- Dowolny tag --</option>
+                {% for tag in tags %}
+                <option value="{{ tag }}">{{ tag }}</option>
+                {% endfor %}
+            </select>
             <select id="cenzura_id" name="cenzura_id" aria-label="Numer cenzury">
                 <option value="">-- Dowolna cenzura --</option>
             </select>
@@ -300,13 +305,27 @@
         return loadCards();
     }
 
+    form.addEventListener('reset', () => form.elements.tag.querySelector('[data-legacy]')?.remove());
+
     function restoreSearch() {
         const params = new URLSearchParams(location.search);
         form.reset();
         for (const name of ['q', 'wydawca_id', 'autor_id', 'miasto_id', 'sort', 'wzor_numer', 'rok', 'tag', 'cenzura_id']) {
             if (!params.has(name)) continue;
             const input = form.elements[name];
-            const value = params.get(name);
+            let value = params.get(name);
+            if (name === 'tag') {
+                // Zachowaj też starsze linki do tagów spoza bieżącej listy.
+                value = value.trim();
+                const match = Array.from(input.options).find(option => option.value.toLowerCase() === value.toLowerCase());
+                if (!match) {
+                    const legacy = new Option(value, value);
+                    legacy.dataset.legacy = 'true';
+                    input.add(legacy);
+                }
+                input.value = match?.value ?? value;
+                continue;
+            }
             if (input.tagName === 'SELECT' && !Array.from(input.options).some(option => option.value === value)) {
                 if (name === 'sort' || (name !== 'wydawca_id' && !/^[0-9]+$/.test(value))) continue;
                 input.add(new Option(value, value));

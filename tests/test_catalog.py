@@ -600,6 +600,16 @@ class CatalogTest(unittest.TestCase):
         }).status_code, 200)
         self.assertEqual(self.client.get('/api/card/2').get_json()['miasto_nazwa'], 'Łódź')
 
+    def test_search_and_edit_share_available_tags(self):
+        tags = [*server.AVAILABLE_TAGS, 'nocne']
+        with patch.object(server, 'AVAILABLE_TAGS', tags):
+            html = self.client.get('/').get_data(as_text=True)
+            self.assertIn('<select id="tag" name="tag"', html)
+            self.assertIn('<option value="">-- Dowolny tag --</option>', html)
+            for tag in tags:
+                self.assertIn(f'<option value="{tag}">{tag}</option>', html)
+            self.assertEqual(self.client.get('/api/filters').get_json()['tagi'], tags)
+
     def test_extended_fields_and_exact_filters(self):
         self.login('demo-admin')
         extra = {

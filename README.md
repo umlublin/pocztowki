@@ -90,7 +90,7 @@ Usunięcie jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory bez wyd
 
 Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, tekstowe oznaczenie cenzury, numer cenzury ze słownika i numer wzoru. Zmiana numeru wzoru obejmuje wszystkie jego wydania. Przyciski „Dodaj miasto”, „Dodaj autora” i „Dodaj wydawcę” zapisują wpis słownikowy od razu i wybierają go w formularzu. Przypisanie do wzoru następuje po zapisaniu pocztówki. Nazwy różniące się tylko wielkością liter zwracają istniejący wpis. Przy dodawaniu wydawcy podaj też skrót do importu i numer z pocztówki.
 
-Lista pozwala filtrować po roku, numerze cenzury i pełnej nazwie tagu. Wielkość liter w tagu nie ma znaczenia.
+Lista pozwala filtrować po roku, numerze cenzury i pełnej nazwie tagu. Wielkość liter w tagu nie ma znaczenia. Aby dodać tag do wyszukiwarki i formularza edycji, dopisz go do listy `AVAILABLE_TAGS` w pliku `server.py` i uruchom aplikację ponownie.
 
 ### Automatyczny import pocztówek
 
