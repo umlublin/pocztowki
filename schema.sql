@@ -26,7 +26,9 @@ awers_id INTEGER UNIQUE, rewers_id INTEGER UNIQUE);
 CREATE TABLE wydawcy (
 wydawca_id TEXT(10) PRIMARY KEY,
 wydawca_key TEXT(10) NOT NULL UNIQUE,
-wydawca_nazwa TEXT NOT NULL UNIQUE);
+wydawca_nazwa TEXT NOT NULL UNIQUE,
+wydawca_rok_od INTEGER,
+wydawca_rok_do INTEGER);
 
 CREATE TABLE wzory (
 wzor_id INTEGER PRIMARY KEY AUTOINCREMENT,
