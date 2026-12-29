@@ -119,7 +119,7 @@
         <form id="searchForm" action="/" method="get" class="search-box">
             <input type="text" name="q" placeholder="Szukaj...">
             <select id="wydawca_id" name="wydawca_id">
-                <option value="0">-- Dowolny wydawca --</option>
+                <option value="">-- Dowolny wydawca --</option>
             </select>
             <select id="miasto_id" name="miasto_id">
                 <option value="0">-- Dowolne miasto --</option>
@@ -305,7 +305,7 @@
             const input = form.elements[name];
             const value = params.get(name);
             if (input.tagName === 'SELECT' && !Array.from(input.options).some(option => option.value === value)) {
-                if (name === 'sort' || !/^[0-9]+$/.test(value)) continue;
+                if (name === 'sort' || (name !== 'wydawca_id' && !/^[0-9]+$/.test(value))) continue;
                 input.add(new Option(value, value));
             }
             input.value = value;
@@ -318,7 +318,7 @@
     function readFormFilters() {
         const filters = new URLSearchParams();
         for (const [field, value] of new FormData(form)) {
-            if (value !== '' && (value !== '0' || !field.endsWith('_id'))) filters.set(field, value);
+            if (value !== '' && (value !== '0' || field === 'wydawca_id' || !field.endsWith('_id'))) filters.set(field, value);
         }
         return filters;
     }

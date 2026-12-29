@@ -23,12 +23,15 @@ def create_demo_data(root):
                 autor_id INTEGER PRIMARY KEY, autor_nazwa TEXT, autor_lata TEXT, autor_url TEXT,
                 alias TEXT
             );
-            CREATE TABLE wydawcy (wydawca_id INTEGER PRIMARY KEY, wydawca_nazwa TEXT);
+            CREATE TABLE wydawcy (
+                wydawca_id TEXT PRIMARY KEY, wydawca_key TEXT NOT NULL UNIQUE,
+                wydawca_nazwa TEXT NOT NULL UNIQUE, wydawca_rok_od INTEGER, wydawca_rok_do INTEGER
+            );
             CREATE TABLE cenzura (cenzura_id INTEGER PRIMARY KEY, cenzura_numer TEXT, year_from TEXT NOT NULL, year_to TEXT);
             CREATE TABLE wzory (
                 wzor_id INTEGER PRIMARY KEY, wzor_opis TEXT, wzor_numer TEXT,
                 miasto_id INTEGER REFERENCES miasta, autor_id INTEGER REFERENCES autorzy,
-                wydawca_id INTEGER REFERENCES wydawcy
+                wydawca_id TEXT REFERENCES wydawcy
             );
             CREATE TABLE wydanie (
                 wydanie_id INTEGER PRIMARY KEY, wzor_id INTEGER REFERENCES wzory,
@@ -38,7 +41,7 @@ def create_demo_data(root):
             );
             INSERT INTO miasta (miasto_id, miasto_nazwa, "default") VALUES (1, 'Lublin', TRUE), (2, 'Kraków', FALSE);
             INSERT INTO autorzy (autor_id, autor_nazwa) VALUES (1, 'Jan Kowalski'), (2, 'Anna Nowak');
-            INSERT INTO wydawcy VALUES (1, 'Wydawca demonstracyjny');
+            INSERT INTO wydawcy VALUES ('1', '01', 'Wydawca demonstracyjny', NULL, NULL);
             INSERT INTO cenzura VALUES (1, 'D1', '1960', NULL);
             INSERT INTO wzory VALUES (1, 'Panorama Lublina', 'A1', 1, 1, 1),
                                      (2, 'Rynek w Krakowie', 'B1', 2, 2, 1);

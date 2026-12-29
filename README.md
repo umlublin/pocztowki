@@ -78,9 +78,17 @@ Lista `/towns` pokazuje liczbę wydań przy każdej miejscowości. Kliknięcie n
 
 Administrator może dodać miejscowość, zmienić jej nazwę i wpisać dawne nazwy, warianty pisowni lub skróty oddzielone przecinkami. Jeśli kolumny `aliases` brakuje, aplikacja doda ją przy pierwszym zapisie tego pola. Usunięcie jest możliwe tylko przy zerowej liczbie pocztówek. Wzory bez wydań pozostają w bazie bez przypisanej miejscowości.
 
+### Wydawcy
+
+Na stronie `/publishers` można wyszukać wydawcę po nazwie, skrócie lub numerze z pocztówki. Licznik przy nazwie pokazuje liczbę wydań, a nazwa prowadzi do przefiltrowanego katalogu.
+
+Administrator może dodać wydawcę, zmienić jego dane i opcjonalnie podać lata działalności. Skrót `wydawca_id` jest tekstem wykorzystywanym podczas importu i filtrowania. Zmiana skrótu aktualizuje powiązane wzory. Numer na liście i w szczegółach ma postać `{wydawca_key}-{wzor_numer}`. Na przykład przy skrócie `007`, numerze `P. 07` i wzorze `12` import używa `007-12`, a katalog pokazuje `P. 07-12`.
+
+Usunięcie jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory bez wydań pozostają w bazie z pustym skrótem wydawcy. Jeśli w tabeli wydawców brakuje kolumn lat działalności, aplikacja doda je przy pierwszym zapisie formularza.
+
 ### Pocztówki
 
-Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, tekstowe oznaczenie cenzury, numer cenzury ze słownika i numer wzoru. Zmiana numeru wzoru obejmuje wszystkie jego wydania. Przyciski „Dodaj miasto”, „Dodaj autora” i „Dodaj wydawcę” zapisują wpis słownikowy od razu i wybierają go w formularzu. Przypisanie do wzoru następuje po zapisaniu pocztówki. Nazwy różniące się tylko wielkością liter zwracają istniejący wpis. Słowniki muszą mieć identyfikatory generowane przy zapisie, jak w schemacie demonstracyjnym.
+Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, tekstowe oznaczenie cenzury, numer cenzury ze słownika i numer wzoru. Zmiana numeru wzoru obejmuje wszystkie jego wydania. Przyciski „Dodaj miasto”, „Dodaj autora” i „Dodaj wydawcę” zapisują wpis słownikowy od razu i wybierają go w formularzu. Przypisanie do wzoru następuje po zapisaniu pocztówki. Nazwy różniące się tylko wielkością liter zwracają istniejący wpis. Przy dodawaniu wydawcy podaj też skrót do importu i numer z pocztówki.
 
 Lista pozwala filtrować po roku, numerze cenzury i pełnej nazwie tagu. Wielkość liter w tagu nie ma znaczenia.
 
