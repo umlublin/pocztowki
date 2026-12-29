@@ -28,7 +28,7 @@
         {% endfor %}
         <div class="actions">
             <button type="submit">{{ 'Dodaj znak' if creating else 'Zapisz zmiany' }}</button>
-            <a href="{{ url_for('censorship') }}">Anuluj</a>
+            <a href="{{ url_for('censorship', view='number') }}">Anuluj</a>
         </div>
     </form>
 </main>

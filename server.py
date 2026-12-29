@@ -390,7 +390,10 @@ def api_search():
         sql += " AND wz.wzor_numer = ?"
         params.append(wzor_numer)
 
-    if cenzura_id:
+    # W bazach z wpisem "--brak--" o ID 0 jego licznik obejmuje wyłącznie jawne przypisania.
+    if cenzura_id == 0 and not conn.execute('SELECT 1 FROM cenzura WHERE cenzura_id = 0').fetchone():
+        sql += " AND (wyd.cenzura_id IS NULL OR wyd.cenzura_id = 0)"
+    elif cenzura_id is not None:
         sql += " AND wyd.cenzura_id = ?"
         params.append(cenzura_id)
     if tag:
@@ -664,10 +667,10 @@ def update_town(town_id):
 
 @app.route('/cenzura')
 def censorship():
-    return render_censorship_list()
+    return render_censorship_list(by_number=request.args.get('view') == 'number')
 
 
-def render_censorship_list(error=None):
+def render_censorship_list(*, by_number, error=None):
     query = request.args.get('q', '').strip()
     marks = get_db().execute("""
         SELECT c.*, COUNT(w.wydanie_id) AS card_count
@@ -678,9 +681,10 @@ def render_censorship_list(error=None):
     if query:
         marks = [mark for mark in marks if query.casefold() in mark['cenzura_numer'].casefold()]
     user = get_user_data()
-    if user.get('is_admin'):
+    if by_number and user.get('is_admin'):
         session.setdefault('censorship_token', secrets.token_urlsafe())
-    return render_template('censorship.html', marks=marks, query=query, user=user, error=error)
+    return render_template('censorship.html', marks=marks, query=query, user=user,
+                           by_number=by_number, error=error)
 
 
 @app.route('/cenzura/<int:mark_id>/delete', methods=['POST'])
@@ -698,8 +702,8 @@ def delete_censorship(mark_id):
         if not result.rowcount:
             if not conn.execute('SELECT 1 FROM cenzura WHERE cenzura_id = ?', (mark_id,)).fetchone():
                 abort(404)
-            return render_censorship_list('Nie można usunąć znaku przypisanego do pocztówek.'), 409
-    return redirect(url_for('censorship'))
+            return render_censorship_list(by_number=True, error='Nie można usunąć znaku przypisanego do pocztówek.'), 409
+    return redirect(url_for('censorship', view='number'))
 
 
 @app.route('/cenzura/new', defaults={'mark_id': None}, methods=['GET', 'POST'])
@@ -748,7 +752,7 @@ def edit_censorship(mark_id):
                         )
                         if not updated.rowcount:
                             abort(404)
-                return redirect(url_for('censorship'))
+                return redirect(url_for('censorship', view='number'))
             except sqlite3.Error:
                 app.logger.exception('Nie udało się zapisać znaku cenzury %s', mark_id)
                 error = 'Nie udało się zapisać zmian.'

@@ -82,11 +82,51 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(scan.read_bytes(), original)
         self.assertFalse(list(self.images.glob('tmp*')))
 
+    def test_censorship_by_year(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany('INSERT INTO cenzura VALUES (?, ?, ?, ?)', [
+                (2, 'Z-17', '1959', '1960'), (3, 'a-21', '1959', '1961'),
+                (4, 'B-10', '1962', None),
+            ])
+            db.execute('UPDATE wydanie SET cenzura_id = 2 WHERE wydanie_id <= 3')
+        self.login('demo-admin')
+        page = self.client.get('/cenzura').get_data(as_text=True)
+        self.assertIn('href="/cenzura?view=number">wg. numeru</a>', page)
+        self.assertNotIn('Edytuj', page)
+        self.assertNotIn('/cenzura/new', page)
+        self.assertNotIn('/delete', page)
+        self.assertNotIn('1961', page)
+        self.assertEqual(page.count('scope="row">1959'), 1)
+        self.assertEqual(page.count('Z-17</a>'), 1)
+        self.assertIn('href="/?cenzura_id=2">Z-17</a> (3)', page)
+        labels = ['1959', 'a-21</a> (0)', 'Z-17</a>', '1960', 'D1</a>', '1962', 'B-10</a>']
+        positions = [page.index(label) for label in labels]
+        self.assertEqual(positions, sorted(positions))
+        numeric = self.client.get('/cenzura?view=number&q=z-17').get_data(as_text=True)
+        self.assertIn('href="/cenzura?q=z-17">wg. roku</a>', numeric)
+        self.assertIn('name="view" value="number"', numeric)
+        self.assertIn('/cenzura/2/edit', numeric)
+        self.assertNotIn('D1</a>', numeric)
+
+    def test_censorship_zero_filter(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wydanie SET cenzura_id = 1 WHERE wydanie_id <= 9')
+        url = '/api/search?cenzura_id=0'
+        self.assertEqual([r['wydanie_id'] for r in self.client.get(url).get_json()], [10, 11, 12])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO cenzura VALUES (0, '--brak--', '1960', NULL)")
+            db.execute('UPDATE wydanie SET cenzura_id = 0 WHERE wydanie_id IN (10, 11)')
+        self.assertEqual([r['wydanie_id'] for r in self.client.get(url).get_json()], [10, 11])
+        self.assertEqual([r['wydanie_id'] for r in self.client.get(url + '&miasto_id=2').get_json()], [11])
+        self.assertEqual(len(self.client.get('/api/search?cenzura_id=').get_json()), 10)
+        for path in ('/cenzura', '/cenzura?view=number'):
+            self.assertIn('href="/?cenzura_id=0">--brak--</a> (2)', self.client.get(path).get_data(as_text=True))
+
     def test_censorship_catalog(self):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO cenzura VALUES (2, 'A-43', '1961', '1968')")
             db.execute('UPDATE wydanie SET cenzura_id = 2 WHERE wydanie_id <= 2')
-        html = self.client.get('/cenzura').get_data(as_text=True)
+        html = self.client.get('/cenzura?view=number').get_data(as_text=True)
         self.assertIn('href="/?cenzura_id=2">A-43</a> (2)', html)
         self.assertIn('D1</a> (0)', html)
         self.assertIn('<td>1968</td>', html)
@@ -100,11 +140,11 @@ class CatalogTest(unittest.TestCase):
         new = '/cenzura/new'
         delete = '/cenzura/2/delete'
         data = dict(cenzura_numer='A-43', year_from='1960', year_to='1968')
-        self.assertNotIn(new, self.client.get('/cenzura').get_data(as_text=True))
+        self.assertNotIn(new, self.client.get('/cenzura?view=number').get_data(as_text=True))
         self.assertEqual(self.client.post(new, data=data).status_code, 403)
         self.assertEqual(self.client.post('/cenzura/1/delete').status_code, 403)
         self.login('demo-admin')
-        self.assertIn(new, self.client.get('/cenzura').get_data(as_text=True))
+        self.assertIn(new, self.client.get('/cenzura?view=number').get_data(as_text=True))
         self.assertEqual(self.client.get(new).status_code, 200)
         with self.client.session_transaction() as session:
             data['token'] = session['censorship_token']
@@ -120,7 +160,7 @@ class CatalogTest(unittest.TestCase):
     def test_censorship_delete_after_card_added(self):
         self.login('demo-admin')
         delete = '/cenzura/1/delete'
-        self.assertIn(delete, self.client.get('/cenzura').get_data(as_text=True))
+        self.assertIn(delete, self.client.get('/cenzura?view=number').get_data(as_text=True))
         with self.client.session_transaction() as session:
             token = session['censorship_token']
         with closing(sqlite3.connect(self.database)) as db, db:
@@ -137,7 +177,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.client.get(path).status_code, 403)
         self.assertEqual(self.client.post(path, data=data).status_code, 403)
         self.login('demo-admin')
-        self.assertIn(path, self.client.get('/cenzura').get_data(as_text=True))
+        self.assertIn(path, self.client.get('/cenzura?view=number').get_data(as_text=True))
         self.assertEqual(self.client.get(path).status_code, 200)
         for invalid in [dict(year_to='1969'), dict(year_from='abc'), dict(cenzura_numer=' ')]:
             self.assertEqual(self.client.post(path, data={**data, **invalid}).status_code, 400)
