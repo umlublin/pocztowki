@@ -131,7 +131,7 @@
             <input type="number" name="rok" min="0" step="1" placeholder="Rok wydania" aria-label="Rok wydania">
             <input type="text" name="tag" placeholder="Tag" aria-label="Tag">
             <select id="cenzura_id" name="cenzura_id" aria-label="Numer cenzury">
-                <option value="0">-- Dowolna cenzura --</option>
+                <option value="">-- Dowolna cenzura --</option>
             </select>
             <button type="submit">Szukaj</button>
             <button type="button" id="resetBtn" style="background:#777;">Reset</button>
@@ -186,6 +186,9 @@
         populateSelect('wydawca_id', data.wydawcy, 'wydawca_id', 'wydawca_nazwa');
         populateSelect('miasto_id', data.miasta, 'miasto_id', 'miasto_nazwa');
         populateSelect('autor_id', data.autorzy, 'autor_id', 'autor_nazwa');
+        if (!data.cenzura.some(c => c.cenzura_id === 0 || c.cenzura_numer.trim().toLowerCase() === '--brak--')) {
+            document.getElementById('cenzura_id').add(new Option('--brak--', '0'));
+        }
         populateSelect('cenzura_id', data.cenzura, 'cenzura_id', 'cenzura_numer');
         populateSelect('sort', data.sort, 'field_id', 'field_name');
     }
@@ -318,7 +321,8 @@
     function readFormFilters() {
         const filters = new URLSearchParams();
         for (const [field, value] of new FormData(form)) {
-            if (value !== '' && (value !== '0' || field === 'wydawca_id' || !field.endsWith('_id'))) filters.set(field, value);
+            if (value === '' || (value === '0' && ['miasto_id', 'autor_id'].includes(field))) continue;
+            filters.set(field, value);
         }
         return filters;
     }

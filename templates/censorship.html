@@ -5,23 +5,63 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cenzura — Repozytorium Pocztówek</title>
     {% include 'photographers_style.html' %}
+    <style>
+        .view-switch { display:flex; gap:16px; align-items:baseline; flex-wrap:wrap }
+        .view-switch h1 { margin:0 }
+        .search { margin-top:20px }
+        .years { min-width:0 }
+        .years th:first-child { width:5ch }
+        .years tbody th { background:#edf3f6; color:#20384c; vertical-align:top }
+        .marks { display:flex; flex-wrap:wrap; gap:8px 20px; margin:0; padding:0; list-style:none }
+        .marks li { max-width:100%; overflow-wrap:anywhere }
+    </style>
 </head>
 <body>
 {% include 'session_header.html' %}
 <main>
-    <h1>Cenzura</h1>
+    {% macro mark_link(mark) -%}
+        <a href="{{ url_for('index', cenzura_id=mark.cenzura_id) }}">{{ mark.cenzura_numer }}</a> ({{ mark.card_count }})
+    {%- endmacro %}
+    <div class="view-switch">
+        <h1>Cenzura</h1>
+        {% if by_number %}
+        <a href="{{ url_for('censorship', q=query or none) }}">wg. roku</a>
+        {% else %}
+        <a href="{{ url_for('censorship', view='number', q=query or none) }}">wg. numeru</a>
+        {% endif %}
+    </div>
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-    {% if user.is_admin %}
+    {% if by_number and user.is_admin %}
     <p><a href="{{ url_for('edit_censorship', mark_id=None) }}">Dodaj znak cenzury</a></p>
     {% endif %}
     <form method="get" class="search">
+        {% if by_number %}<input type="hidden" name="view" value="number">{% endif %}
         <label for="q">Numer cenzury</label>
         <input id="q" name="q" type="search" value="{{ query }}">
         <button type="submit">Szukaj</button>
-        {% if query %}<a href="{{ url_for('censorship') }}">Pokaż wszystkie</a>{% endif %}
+        {% if query %}<a href="{{ url_for('censorship', view='number' if by_number else none) }}">Pokaż wszystkie</a>{% endif %}
     </form>
     <p>Liczba wyników: {{ marks|length }}</p>
-    {% if marks %}
+    {% if marks and not by_number %}
+    <table class="years">
+        <caption class="sr-only">Znaki cenzury według roku rozpoczęcia używania</caption>
+        <thead><tr><th scope="col">Rok</th><th scope="col">Znaki cenzury</th></tr></thead>
+        <tbody>
+        {% for year, group in marks|groupby('year_from') %}
+            <tr>
+                <th scope="row">{{ year or '—' }}</th>
+                <td>
+                    <ul class="marks">
+                    {% for mark in group %}
+                        <li>{{ mark_link(mark) }}</li>
+                    {% endfor %}
+                    </ul>
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% elif marks %}
     <div class="table-wrapper">
         <table>
             <caption class="sr-only">Znaki cenzury</caption>
@@ -34,7 +74,7 @@
             <tbody>
             {% for mark in marks %}
                 <tr>
-                    <td><a href="{{ url_for('index', cenzura_id=mark.cenzura_id) }}">{{ mark.cenzura_numer }}</a> ({{ mark.card_count }})</td>
+                    <td>{{ mark_link(mark) }}</td>
                     <td>{{ mark.year_from or '—' }}</td>
                     <td>{{ mark.year_to or '—' }}</td>
                     {% if user.is_admin %}
