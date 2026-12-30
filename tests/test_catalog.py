@@ -310,7 +310,7 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT DISTINCT wydawca_id FROM wzory').fetchall(), [('007',)])
         self.assertEqual(self.client.put('/api/card/1', json={**self.edit, 'wydawca_id': '007'}).status_code, 200)
         cards = self.client.get('/api/search?wydawca_id=007').get_json()
-        self.assertEqual({c['wydawca_wzor_numer'] for c in cards}, {'P. 07-A1', 'P. 07-B1'})
+        self.assertEqual({c['wydawca_wzor_numer'] for c in cards}, {'P. 07-1', 'P. 07-13'})
         self.assertEqual(self.client.get('/api/card/1').get_json()['wydawca_key'], 'P. 07')
 
     def test_publisher_delete_preserves_unused_patterns(self):
@@ -462,6 +462,57 @@ class CatalogTest(unittest.TestCase):
         self.assertIn({'autor_id': author_id, 'autor_nazwa': 'Maria Nowak'},
                       self.client.get('/api/filters').get_json()['autorzy'])
 
+    def test_completeness_shows_one_cell_per_number_including_gaps(self):
+        self.assertIn('href="/kompletnosc"', self.client.get('/').get_data(as_text=True))
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE wydanie SET awers_id = 99 WHERE wydanie_id = 1")
+            db.execute("UPDATE wydanie SET awers_id = 1, wydanie_numer = '01-1b' WHERE wydanie_id = 3")
+            db.execute("INSERT INTO wzory VALUES (3, 'Duplikat', 1, 1, 1, '1')")
+            db.execute("INSERT INTO wzory VALUES (4, 'Zero', 0, 1, 1, '1')")
+            db.execute("INSERT INTO wzory VALUES (5, 'Błędny numer', '99a', 1, 1, '1')")
+        page = self.client.get('/kompletnosc').get_data(as_text=True)
+        self.assertIn('2 z 13', page)
+        self.assertEqual([row.count('<td') for row in page.split('<tr>')[1:]], [10, 3])
+        self.assertEqual(page.count('class="missing"'), 11)
+        self.assertEqual(page.count('<img '), 1)
+        self.assertIn('src="/images/1_mini.jpg"', page)
+        self.assertIn('href="/view/3"', page)
+        self.assertNotIn('01-1b', page)
+        self.assertIn('href="/view/11"', page)
+        self.assertIn('Brak skanu', page.split('<td>')[-1])
+        for number, cell in enumerate(page.split('<td')[1:], 1):
+            self.assertIn(f'01-{number}\n', cell)
+
+    def test_completeness_scopes_numbers_to_publisher_and_handles_empty_series(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO wydawcy VALUES ('007', '7', 'Seria', NULL, NULL)")
+            db.execute("INSERT INTO wzory VALUES (3, 'Park', 26, 1, 1, '007')")
+            db.execute("INSERT INTO wydawcy VALUES ('0', 'Z', 'Pusta', NULL, NULL)")
+        page = self.client.get('/kompletnosc?wydawca_id=007').get_data(as_text=True)
+        self.assertIn('value="007" selected', page)
+        self.assertIn('1 z 26', page)
+        self.assertEqual(page.count('class="missing"'), 25)
+        self.assertIn('7-1\n', page)
+        self.assertIn('7-26', page)
+        self.assertNotIn('01-13', page)
+        self.assertNotIn('7-27', page)
+        empty = self.client.get('/kompletnosc?wydawca_id=0').get_data(as_text=True)
+        self.assertIn('nie ma jeszcze wzorów', empty)
+        self.assertNotIn('<table>', empty)
+        self.assertEqual(self.client.get('/kompletnosc?wydawca_id=404').status_code, 404)
+
+    def test_completeness_bounds_large_ranges(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wzory SET wzor_numer = 5001 WHERE wzor_id = 2')
+        first = self.client.get('/kompletnosc').get_data(as_text=True)
+        self.assertIn('wydawca_id=1&amp;page=2', first)
+        self.assertIn('01-5000', first)
+        self.assertNotIn('01-5001', first)
+        last = self.client.get('/kompletnosc?wydawca_id=1&page=2').get_data(as_text=True)
+        self.assertIn('01-5001', last)
+        self.assertEqual(last.count('<td'), 1)
+        self.assertIn('2 z 5001', last)
+
     def test_statistics_and_new_author_on_catalog_schema(self):
         page = self.client.get('/statystyka').get_data(as_text=True)
         self.assertIn('href="/statystyka"', self.client.get('/').get_data(as_text=True))
@@ -471,6 +522,7 @@ class CatalogTest(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db:
             db.executescript((Path(server.app.root_path) / 'schema.sql').read_text(encoding='utf-8'))
         self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 3)
+        self.assertIn('nie ma jeszcze wydawców', self.client.get('/kompletnosc').get_data(as_text=True))
         self.login('demo-admin')
         result = self.client.post('/api/photographers', json={'autor_nazwa': 'Jan Test'})
         self.assertEqual(result.status_code, 201)
@@ -559,7 +611,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual([row['wydanie_id'] for row in page], list(range(1, 11)))
         page = self.client.get('/api/search?offset=10').get_json()
         self.assertEqual([row['wydanie_id'] for row in page], [11, 12])
-        page = self.client.get('/api/search?wydawca_id=1&wzor_numer=B1&miasto_id=2').get_json()
+        page = self.client.get('/api/search?wydawca_id=1&wzor_numer=13&miasto_id=2').get_json()
         self.assertEqual([row['wydanie_id'] for row in page], [11, 12])
         page = self.client.get('/api/search?q=Panorama&autor_id=1&rok=1965').get_json()
         self.assertEqual(len(page), 10)

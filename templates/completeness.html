@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kompletność — Repozytorium Pocztówek</title>
+    {% include 'photographers_style.html' %}
+    <style>
+        h1 { margin-top:0 }
+        select { max-width:100%; padding:10px; font:inherit; border:1px solid #9aabb5; border-radius:4px; background:white }
+        .summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin:24px 0 12px; color:#315468 }
+        progress { flex:1; min-width:90px; height:12px; accent-color:#12695f }
+        table { table-layout:fixed; min-width:850px; border-collapse:separate; border-spacing:8px 0 }
+        td { text-align:center; vertical-align:top; padding:14px 0; font-size:.875rem; font-variant-numeric:tabular-nums }
+        td a { display:block; font-weight:bold; text-decoration:none }
+        td a:hover, td a:focus-visible { text-decoration:underline }
+        .thumbnail { display:grid; place-items:center; aspect-ratio:3/2; margin-bottom:7px; border-radius:4px;
+            background:#e4f3ef; color:#12695f; font-size:.8rem; box-sizing:border-box }
+        img { width:100%; height:100%; object-fit:contain; min-height:0; border-radius:4px; background:#f4f7f6 }
+        .missing { color:#576875 }
+        .missing .thumbnail { border:1px dashed #afbec6; background:#f7f9fa; color:#8496a1; font-size:1.2rem }
+        .pages { margin:12px 0; display:flex; flex-wrap:wrap; gap:12px }
+    </style>
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <h1>Kompletność</h1>
+    {% if publisher %}
+    <form method="get" class="search">
+        <label for="wydawca_id">Seria wydawnicza</label>
+        <select id="wydawca_id" name="wydawca_id" onchange="this.form.submit()">
+            {% for p in publishers %}
+            <option value="{{ p.wydawca_id }}"{% if p.wydawca_id == publisher.wydawca_id %} selected{% endif %}>{{ p.wydawca_key }} — {{ p.wydawca_nazwa }}</option>
+            {% endfor %}
+        </select>
+        <noscript><button type="submit">Pokaż</button></noscript>
+    </form>
+    {% if highest %}
+    <div class="summary">
+        <span>Wzory w katalogu <strong>{{ patterns|length }} z {{ highest }}</strong></span>
+        <progress value="{{ patterns|length }}" max="{{ highest }}" aria-label="Kompletność serii"></progress>
+        <span>Brakuje <strong>{{ highest - patterns|length }}</strong></span>
+    </div>
+    {% macro pagination() %}
+    {% if last_page > 1 %}
+    <nav class="pages" aria-label="Zakres numerów">
+        {% if page > 1 %}<a href="{{ url_for('completeness', wydawca_id=publisher.wydawca_id, page=page-1) }}">← Poprzednie</a>{% endif %}
+        <span>Numery {{ numbers[0] }}–{{ numbers[-1] }}</span>
+        {% if page < last_page %}<a href="{{ url_for('completeness', wydawca_id=publisher.wydawca_id, page=page+1) }}">Następne →</a>{% endif %}
+        {% if page + 1 < last_page %}<a href="{{ url_for('completeness', wydawca_id=publisher.wydawca_id, page=last_page) }}">Ostatnie »</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% endmacro %}
+    {{ pagination() }}
+    <div class="table-wrapper" tabindex="0">
+        <table>
+            <caption class="sr-only">Wzory serii {{ publisher.wydawca_nazwa }}</caption>
+            <colgroup span="10"></colgroup>
+            <tbody>
+            {% for row in numbers|batch(10) %}
+                <tr>
+                {% for number in row %}
+                    {% set pattern = patterns.get(number) %}
+                    {% set label = publisher.wydawca_key ~ '-' ~ number %}
+                    {% if pattern %}
+                    <td>
+                        {% if pattern.wydanie_id is not none %}<a href="{{ url_for('view_card', card_id=pattern.wydanie_id) }}">{% endif %}
+                        <span class="thumbnail">
+                            {% if pattern.awers_id is not none %}
+                            <img loading="lazy" src="{{ url_for('serve_thumbnail', img_id=pattern.awers_id) }}" alt="" onerror="this.replaceWith('Brak skanu')">
+                            {% else %}Brak skanu{% endif %}
+                        </span>
+                        {{ label }}
+                        {% if pattern.wydanie_id is not none %}</a>{% endif %}
+                    </td>
+                    {% else %}
+                    <td class="missing">
+                        <span class="thumbnail" title="Brak wzoru"><span aria-hidden="true">–</span><span class="sr-only">Brak wzoru</span></span>
+                        {{ label }}
+                    </td>
+                    {% endif %}
+                {% endfor %}
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {{ pagination() }}
+    {% else %}<p>W tej serii nie ma jeszcze wzorów.</p>{% endif %}
+    {% else %}<p>W katalogu nie ma jeszcze wydawców.</p>{% endif %}
+</main>
+</body>
+</html>

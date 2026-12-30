@@ -32,6 +32,7 @@
         ('censorship', 'Cenzura', ['censorship','edit_censorship']),
         ('towns', 'Miejscowości', ['towns','edit_town']),
         ('publishers', 'Wydawcy', ['publishers','edit_publisher']),
+        ('completeness', 'Kompletność', ['completeness']),
         ('statistics', 'Statystyka', ['statistics'])] %}
     <a href="{{ url_for(endpoint) }}"{% if request.endpoint in pages %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}

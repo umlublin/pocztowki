@@ -29,7 +29,7 @@ def create_demo_data(root):
             );
             CREATE TABLE cenzura (cenzura_id INTEGER PRIMARY KEY, cenzura_numer TEXT, year_from TEXT NOT NULL, year_to TEXT);
             CREATE TABLE wzory (
-                wzor_id INTEGER PRIMARY KEY, wzor_opis TEXT, wzor_numer TEXT,
+                wzor_id INTEGER PRIMARY KEY, wzor_opis TEXT, wzor_numer INTEGER,
                 miasto_id INTEGER REFERENCES miasta, autor_id INTEGER REFERENCES autorzy,
                 wydawca_id TEXT REFERENCES wydawcy
             );
@@ -43,8 +43,8 @@ def create_demo_data(root):
             INSERT INTO autorzy (autor_id, autor_nazwa) VALUES (1, 'Jan Kowalski'), (2, 'Anna Nowak');
             INSERT INTO wydawcy VALUES ('1', '01', 'Wydawca demonstracyjny', NULL, NULL);
             INSERT INTO cenzura VALUES (1, 'D1', '1960', NULL);
-            INSERT INTO wzory VALUES (1, 'Panorama Lublina', 'A1', 1, 1, 1),
-                                     (2, 'Rynek w Krakowie', 'B1', 2, 2, 1);
+            INSERT INTO wzory VALUES (1, 'Panorama Lublina', 1, 1, 1, 1),
+                                     (2, 'Rynek w Krakowie', 13, 2, 2, 1);
         """)
         db.executemany(
             """INSERT INTO wydanie
