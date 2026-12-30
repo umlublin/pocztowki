@@ -768,6 +768,52 @@ def edit_censorship(mark_id):
     return render_template('censorship_edit.html', mark=mark, creating=creating, user=user, error=error), status
 
 
+@app.route('/kompletnosc')
+def completeness():
+    db = get_db()
+    publishers = db.execute("""
+        SELECT wydawca_id, wydawca_key, wydawca_nazwa FROM wydawcy
+        ORDER BY wydawca_nazwa, wydawca_id
+    """).fetchall()
+    publisher_id = request.args.get('wydawca_id')
+    if publisher_id is None and publishers:
+        publisher_id = publishers[0]['wydawca_id']
+    publisher = next((p for p in publishers if p['wydawca_id'] == publisher_id), None)
+    if publisher_id is not None and publisher is None:
+        abort(404)
+
+    patterns = {}
+    if publisher:
+        rows = db.execute("""
+            SELECT z.wzor_numer, w.wydanie_id, w.awers_id
+            FROM wzory z LEFT JOIN wydanie w ON w.wzor_id = z.wzor_id
+            WHERE z.wydawca_id = ?
+            ORDER BY w.wydanie_id IS NULL, w.wydanie_id
+        """, (publisher_id,))
+        images = Path(IMAGE_FOLDER)
+        for row in rows:
+            number = row['wzor_numer']
+            if isinstance(number, str) and re.fullmatch(r'[0-9]{1,19}', number):
+                number = int(number)
+            if not isinstance(number, int) or number < 1:
+                continue
+            # Zachowaj wzór bez skanu, ale preferuj pierwsze wydanie z dostępnym awersem.
+            pattern = patterns.setdefault(number, dict(wydanie_id=row['wydanie_id'], awers_id=None))
+            scan = row['awers_id']
+            if pattern['awers_id'] is None and scan is not None and (images / f'{scan}.jpg').is_file():
+                pattern.update(wydanie_id=row['wydanie_id'], awers_id=scan)
+
+    highest = max(patterns, default=0)
+    # Pojedynczy omyłkowo wysoki numer nie powinien generować milionów komórek.
+    page_size = 5000
+    last_page = max(1, (highest + page_size - 1) // page_size)
+    page = min(last_page, max(1, request.args.get('page', 1, type=int)))
+    numbers = range((page - 1) * page_size + 1, min(highest, page * page_size) + 1)
+    return render_template('completeness.html', publishers=publishers, publisher=publisher,
+                           patterns=patterns, highest=highest, numbers=numbers,
+                           page=page, last_page=last_page, user=get_user_data())
+
+
 @app.route('/statystyka')
 def statistics():
     counts = get_db().execute("""
