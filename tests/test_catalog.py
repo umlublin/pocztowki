@@ -412,6 +412,39 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.client.put('/api/towns/1', json={'miasto_nazwa': 'Test'}).status_code, 500)
         self.assertEqual(self.client.get('/api/card/1').get_json()['miasto_nazwa'], 'Lublin')
 
+    def test_delete_unused_photographer(self):
+        path = '/api/photographers/3'
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO autorzy (autor_id, autor_nazwa) VALUES (3, 'Jan Test')")
+            db.execute("INSERT INTO wzory (wzor_id, autor_id) VALUES (3, 3)")
+        for user in (None, 'other'):
+            if user:
+                self.login(user)
+            self.assertEqual(self.client.delete(path).status_code, 403)
+            self.assertNotIn(b'data-delete=', self.client.get('/photographers').data)
+        self.login('demo-admin')
+        page = self.client.get('/photographers').get_data(as_text=True)
+        self.assertIn('Jan Test</a> (0)', page)
+        self.assertIn('data-delete="/api/photographers/3"', page)
+        self.assertIn('Jan Kowalski</a> (10)', page)
+        self.assertNotIn('data-delete="/api/photographers/1"', page)
+        self.assertEqual(self.client.delete(path).status_code, 200)
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT autor_id FROM wzory WHERE wzor_id=3').fetchone(), (None,))
+
+    def test_photographer_delete_after_card_added(self):
+        self.login('demo-admin')
+        created = self.client.post('/api/photographers', json={'autor_nazwa': 'Jan Test'})
+        author_id = created.get_json()['autor_id']
+        path = f'/api/photographers/{author_id}'
+        self.assertIn(f'data-delete="{path}"', self.client.get('/photographers').get_data(as_text=True))
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wzory SET autor_id = ? WHERE wzor_id = 1', (author_id,))
+        self.assertEqual(self.client.delete(path).status_code, 409)
+        self.assertEqual(self.client.get('/api/card/1').get_json()['autor_nazwa'], 'Jan Test')
+        self.assertNotIn(f'data-delete="{path}"', self.client.get('/photographers').get_data(as_text=True))
+
     def test_create_photographer(self):
         path = '/api/photographers'
         data = {'autor_nazwa': ' Maria Nowak ', 'aliases': 'M. Nowak'}

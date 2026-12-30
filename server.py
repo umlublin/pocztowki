@@ -790,7 +790,10 @@ def photographers():
     signature = author_signature_column(conn)
     rows = conn.execute(
         f'SELECT autorzy.autor_id, autor_nazwa, {signature} AS aliases, autor_lata, autor_url, '
-        'COUNT(wzory.wzor_id) AS autor_count FROM autorzy LEFT JOIN wzory ON wzory.autor_id = autorzy.autor_id GROUP BY autorzy.autor_id '
+        'COUNT(wydanie.wydanie_id) AS autor_count FROM autorzy '
+        'LEFT JOIN wzory ON wzory.autor_id = autorzy.autor_id '
+        'LEFT JOIN wydanie ON wydanie.wzor_id = wzory.wzor_id '
+        'GROUP BY autorzy.autor_id '
         'ORDER BY autor_nazwa, autorzy.autor_id'
     ).fetchall()
     if query:
@@ -819,6 +822,29 @@ def edit_photographer(author_id):
         if author is None:
             abort(404)
     return render_template('photographer_edit.html', author=author, user=user)
+
+
+@app.route('/api/photographers/<int:author_id>', methods=['DELETE'])
+def delete_photographer(author_id):
+    if not get_user_data().get('is_admin'):
+        return jsonify(error='Usuwanie wymaga uprawnień administratora.'), 403
+    try:
+        conn = get_db()
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not conn.execute('SELECT 1 FROM autorzy WHERE autor_id = ?', (author_id,)).fetchone():
+                return jsonify(error='Fotograf nie istnieje.'), 404
+            if conn.execute('''
+                SELECT 1 FROM wzory z JOIN wydanie w ON w.wzor_id = z.wzor_id
+                WHERE z.autor_id = ? LIMIT 1
+            ''', (author_id,)).fetchone():
+                return jsonify(error='Nie można usunąć fotografa z przypisanymi pocztówkami.'), 409
+            conn.execute('UPDATE wzory SET autor_id = NULL WHERE autor_id = ?', (author_id,))
+            conn.execute('DELETE FROM autorzy WHERE autor_id = ?', (author_id,))
+        return jsonify(success=True)
+    except sqlite3.Error:
+        app.logger.exception('Nie udało się usunąć fotografa %s', author_id)
+        return jsonify(error='Nie udało się usunąć fotografa.'), 500
 
 
 @app.route('/api/photographers', methods=['POST'], defaults={'author_id': None})
