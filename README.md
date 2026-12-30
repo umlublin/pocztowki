@@ -60,7 +60,10 @@ Administrator może edytować imię i nazwisko (`autor_nazwa`), nazwę widoczną
 pocztówce (`alias`), daty urodzenia i śmierci (`autor_lata`, tekst pozwalający także
 na daty niepełne) oraz internetowy link do biogramu (`autor_url`, HTTP/HTTPS).
 Pola poza imieniem i nazwiskiem są opcjonalne. Zmiana dotyczy istniejącego rekordu
-w tabeli `autorzy`, więc zachowuje powiązania z pocztówkami.
+w tabeli `autorzy`, więc zachowuje powiązania z pocztówkami. Po zapisie formularz
+wraca do listy z poprzednim wyszukiwaniem. Licznik przy nazwisku pokazuje liczbę
+wydań. Administrator może usunąć fotografa tylko przy zerowym liczniku.
+Wzory bez wydań pozostają wtedy w bazie bez przypisanego autora.
 
 Nowe dane demonstracyjne zawierają już kolumnę `alias`. Dla istniejącej bazy
 zatrzymaj aplikację, wykonaj kopię zapasową pliku bazy i uruchom jednorazowo:

@@ -10,7 +10,8 @@
 <body>
 {% include 'session_header.html' %}
 <main>
-    <a href="{{ url_for('photographers') }}">← Lista fotografów</a>
+    {% set list_url = url_for('photographers', q=request.args.get('q') or none) %}
+    <a href="{{ list_url }}">← Lista fotografów</a>
     <h1>{{ title }}</h1>
     {% if author %}<p>Dane fotografa są wspólne dla wszystkich przypisanych mu pocztówek.</p>{% endif %}
     <form id="photographer-form" action="{{ url_for('update_photographer', author_id=author.autor_id if author else none) }}">
@@ -33,7 +34,7 @@
             <input id="autor_url" name="autor_url" type="url" value="{{ author.autor_url or '' }}" maxlength="2048" aria-describedby="url-hint">
             <small class="hint" id="url-hint">Adres internetowy zaczynający się od https://.</small>
         </div>
-        <div class="actions"><button type="submit" id="save-button">{{ 'Zapisz zmiany' if author else 'Dodaj fotografa' }}</button><a href="{{ url_for('photographers') }}">Anuluj</a></div>
+        <div class="actions"><button type="submit" id="save-button">{{ 'Zapisz zmiany' if author else 'Dodaj fotografa' }}</button><a href="{{ list_url }}">Anuluj</a></div>
         <p id="save-status" role="status" aria-live="polite"></p>
     </form>
 </main>
@@ -53,11 +54,7 @@
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Nie udało się zapisać zmian.');
-            {% if author %}
-            status.textContent = 'Zapisano zmiany.';
-            {% else %}
-            location.assign({{ url_for('photographers')|tojson }});
-            {% endif %}
+            location.assign({{ list_url|tojson }});
         } catch (error) {
             status.textContent = error.message || 'Błąd połączenia. Spróbuj ponownie.';
         } finally {

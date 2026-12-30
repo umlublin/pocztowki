@@ -30,7 +30,15 @@
                     <td>{{ author.aliases or '—' }}</td>
                     <td>{{ author.autor_lata or '—' }}</td>
                     <td>{% if author.autor_url and author.autor_url.lower().startswith(('https://', 'http://')) %}<a href="{{ author.autor_url }}" target="_blank" rel="noopener noreferrer">Biogram<span class="sr-only">: {{ author.autor_nazwa }} (nowa karta)</span></a>{% else %}—{% endif %}</td>
-                    {% if user.is_admin %}<td><a href="{{ url_for('edit_photographer', author_id=author.autor_id) }}">Edytuj<span class="sr-only">: {{ author.autor_nazwa }}</span></a></td>{% endif %}
+                    {% if user.is_admin %}
+                    <td>
+                        <a href="{{ url_for('edit_photographer', author_id=author.autor_id, q=query or none) }}">Edytuj<span class="sr-only">: {{ author.autor_nazwa }}</span></a>
+                        {% if author.autor_count == 0 %}
+                        <button type="button" data-delete="{{ url_for('delete_photographer', author_id=author.autor_id) }}"
+                                data-name="{{ author.autor_nazwa }}">Usuń<span class="sr-only"> {{ author.autor_nazwa }}</span></button>
+                        {% endif %}
+                    </td>
+                    {% endif %}
                 </tr>
             {% endfor %}
             </tbody>
@@ -38,5 +46,23 @@
     </div>
     {% else %}<p>Nie znaleziono fotografów.</p>{% endif %}
 </main>
+{% if user.is_admin %}
+<script>
+    for (const button of document.querySelectorAll('[data-delete]')) {
+        button.onclick = async () => {
+            if (!confirm('Usunąć fotografa „' + button.dataset.name + '”? Wzory bez wydań pozostaną bez autora.')) return;
+            button.disabled = true;
+            try {
+                const response = await fetch(button.dataset.delete, {method: 'DELETE'});
+                if (!response.ok) throw new Error((await response.json()).error);
+                location.reload();
+            } catch (error) {
+                alert(error.message);
+                button.disabled = false;
+            }
+        };
+    }
+</script>
+{% endif %}
 </body>
 </html>
