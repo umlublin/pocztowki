@@ -78,17 +78,17 @@
                 <div class="data-row"><span class="data-label">Cenzura:</span> <span id="cenzuraVal"></span></div>
                 <div class="data-row"><span class="data-label">Tagi:</span> <span id="tagsContainer"></span></div>
                 <div class="data-row"><span class="data-label">Zamówienie:</span> <span id="zamowienieVal"></span></div>
-                <div class="data-row" id="wydawcaRow" style="display:none;"><span class="data-label">Wydawca:</span> <span id="wydawcaVal"></span></div>
+                <div class="data-row" id="wydawcaRow" style="display:none;"><span class="data-label">Seria:</span> <span id="wydawcaVal"></span></div>
             </div>
 
             <!-- Kontener na formularz (Edit Mode) -->
             <div id="editMode" style="display:none;">
                 <form id="editForm">
-                    <p>Zmiana numeru wzoru, miasta, opisu, autora lub wydawcy dotyczy wszystkich wydań tego wzoru.</p>
+                    <p>Zmiana numeru wzoru, miasta, opisu, autora lub serii dotyczy wszystkich wydań tego wzoru.</p>
                     <div class="data-row">
-                        <label class="data-label">Wydawca:</label>
+                        <label for="editWydawca" class="data-label">Seria:</label>
                         <select id="editWydawca" class="form-control"></select>
-                        <button type="button" data-dictionary="wydawcy" data-select="editWydawca">Dodaj wydawcę</button>
+                        <button type="button" data-dictionary="wydawcy" data-select="editWydawca">Dodaj serię</button>
                     </div>
 
                     <div class="data-row">
@@ -395,20 +395,22 @@
 
     async function addDictionaryEntry(button) {
         if (!isEditMode || !canEdit || !filtersData) return;
-        const name = window.prompt('Podaj nazwę wpisu. Wpis zapisze się w słowniku od razu.')?.trim();
-        if (!name) return;
         const {dictionary, select} = button.dataset;
+        const publisher = dictionary === 'wydawcy';
+        const name = window.prompt(publisher
+            ? 'Podaj nazwę serii. Seria zapisze się w słowniku od razu.'
+            : 'Podaj nazwę wpisu. Wpis zapisze się w słowniku od razu.')?.trim();
+        if (!name) return;
         const [valueKey, nameKey] = dictionaryFields[dictionary];
         const card = currentCardData;
         button.disabled = true;
         try {
-            const publisher = dictionary === 'wydawcy';
             const payload = {name};
             if (publisher) {
                 payload.wydawca_nazwa = name;
-                payload.wydawca_id = prompt('Skrót do importu')?.trim();
+                payload.wydawca_id = prompt('ID do importu')?.trim();
                 if (!payload.wydawca_id) return;
-                payload.wydawca_key = prompt('Numer w pisowni z pocztówki')?.trim();
+                payload.wydawca_key = prompt('Numer serii (w pisowni z pocztówki)')?.trim();
                 if (!payload.wydawca_key) return;
             }
             const response = await fetch(publisher ? '/api/publishers' : `/api/dictionaries/${dictionary}`, {

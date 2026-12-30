@@ -233,7 +233,7 @@ class CatalogTest(unittest.TestCase):
             db.execute("INSERT INTO autorzy (autor_id, autor_nazwa, aliases) VALUES (1, 'Edward Hartwig', 'E.Hartwig')")
             db.execute("""INSERT INTO miasta (miasto_id, miasto_nazwa, "default")
                           VALUES (1, 'Lublin', 1), (3, 'Puławy', 0)""")
-            db.execute("INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa) VALUES ('27', 'W27', 'Wydawca')")
+            db.execute("INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa) VALUES ('27', 'W27', 'Seria')")
             db.execute("INSERT INTO cenzura (cenzura_id, cenzura_numer, year_from) VALUES (2, 'A-43', '1960')")
         (self.images / '9.jpg').write_bytes(b'existing scan')
         response = self.post_scans(
@@ -278,11 +278,35 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM wzory').fetchone()[0], 2)
         self.assertEqual({path.name for path in self.images.glob('*.jpg')}, {'1.jpg', '2.jpg'})
 
+    def test_series_labels_and_columns(self):
+        catalog = self.client.get('/').get_data(as_text=True)
+        self.assertIn('href="/publishers">Serie</a>', catalog)
+        self.assertIn('Dowolna seria', catalog)
+        self.assertIn({'field_id': 'wydawca_nazwa', 'field_name': 'Seria'},
+                      self.client.get('/api/filters').get_json()['sort'])
+        self.assertIn('Dodaj serię', self.client.get('/view/1').get_data(as_text=True))
+        page = self.client.get('/publishers').get_data(as_text=True)
+        headings = [cell.split('</th>')[0] for cell in page.split('<th scope="col">')[1:]]
+        self.assertEqual(headings, ['ID do importu', 'Numer serii', 'Nazwa serii', 'Daty skrajne'])
+        cells = [cell.split('</td>')[0].strip() for cell in page.split('<td>')[1:]]
+        self.assertEqual(cells, ['1', '01', '<a href="/?wydawca_id=1">Seria demonstracyjna</a> (12)', '—'])
+
+    def test_series_date_range_and_edit_fields(self):
+        self.login('demo-admin')
+        for start, end, expected in [(1950, None, 'od 1950'), (None, 1970, 'do 1970'), (1950, 1970, '1950–1970')]:
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute('UPDATE wydawcy SET wydawca_rok_od = ?, wydawca_rok_do = ?', (start, end))
+            self.assertIn(f'<td>{expected}</td>', self.client.get('/publishers').get_data(as_text=True))
+        form = self.client.get('/publishers/edit?id=1').get_data(as_text=True)
+        self.assertIn('Daty skrajne', form)
+        for field, year in [('wydawca_rok_od', 1950), ('wydawca_rok_do', 1970)]:
+            self.assertRegex(form, f'name="{field}"[^>]+value="{year}"')
+
     def test_publisher_management(self):
-        data = dict(wydawca_id='007', wydawca_key='P. 07', wydawca_nazwa='Nowy wydawca',
+        data = dict(wydawca_id='007', wydawca_key='P. 07', wydawca_nazwa='Nowa seria',
                     wydawca_rok_od='1950', wydawca_rok_do=1970)
         api = '/api/publishers'
-        self.assertIn('Wydawca demonstracyjny</a> (12)', self.client.get('/publishers').get_data(as_text=True))
+        self.assertIn('Seria demonstracyjna</a> (12)', self.client.get('/publishers').get_data(as_text=True))
         self.assertNotIn(b'/publishers/new', self.client.get('/publishers').data)
         self.assertEqual(self.client.get('/publishers/new').status_code, 403)
         self.assertEqual(self.client.post(api, json=data).status_code, 403)
@@ -295,7 +319,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.client.post(api, json=data).status_code, 201)
         self.assertEqual(self.client.post(api, json=data).status_code, 409)
         page = self.client.get('/publishers?q=p.+07').get_data(as_text=True)
-        self.assertIn('Nowy wydawca</a> (0)', page)
+        self.assertIn('Nowa seria</a> (0)', page)
         self.assertIn('data-delete="/api/publishers?id=007"', page)
         self.assertEqual(self.client.put(api + '?id=1', json=data).status_code, 409)
         self.assertEqual(self.client.delete(api + '?id=007').status_code, 200)
@@ -516,13 +540,13 @@ class CatalogTest(unittest.TestCase):
     def test_statistics_and_new_author_on_catalog_schema(self):
         page = self.client.get('/statystyka').get_data(as_text=True)
         self.assertIn('href="/statystyka"', self.client.get('/').get_data(as_text=True))
-        for label, count in [('Wzory', 2), ('Wydania', 12), ('Wydawcy', 1)]:
+        for label, count in [('Wzory', 2), ('Wydania', 12), ('Serie', 1)]:
             self.assertIn(f'<dt>{label}</dt><dd>{count}</dd>', page)
         self.database.unlink()
         with closing(sqlite3.connect(self.database)) as db:
             db.executescript((Path(server.app.root_path) / 'schema.sql').read_text(encoding='utf-8'))
         self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 3)
-        self.assertIn('nie ma jeszcze wydawców', self.client.get('/kompletnosc').get_data(as_text=True))
+        self.assertIn('nie ma jeszcze serii', self.client.get('/kompletnosc').get_data(as_text=True))
         self.login('demo-admin')
         result = self.client.post('/api/photographers', json={'autor_nazwa': 'Jan Test'})
         self.assertEqual(result.status_code, 201)

@@ -81,17 +81,17 @@ Lista `/towns` pokazuje liczbę wydań przy każdej miejscowości. Kliknięcie n
 
 Administrator może dodać miejscowość, zmienić jej nazwę i wpisać dawne nazwy, warianty pisowni lub skróty oddzielone przecinkami. Jeśli kolumny `aliases` brakuje, aplikacja doda ją przy pierwszym zapisie tego pola. Usunięcie jest możliwe tylko przy zerowej liczbie pocztówek. Wzory bez wydań pozostają w bazie bez przypisanej miejscowości.
 
-### Wydawcy
+### Serie
 
-Na stronie `/publishers` można wyszukać wydawcę po nazwie, skrócie lub numerze z pocztówki. Licznik przy nazwie pokazuje liczbę wydań, a nazwa prowadzi do przefiltrowanego katalogu.
+Na stronie „Serie” (`/publishers`) można wyszukać serię po ID do importu, numerze lub nazwie. Licznik przy nazwie pokazuje liczbę wydań, a nazwa prowadzi do przefiltrowanego katalogu. Kolumna „Daty skrajne” pokazuje zakres lat lub jedyną znaną datę.
 
-Administrator może dodać wydawcę, zmienić jego dane i opcjonalnie podać lata działalności. Skrót `wydawca_id` jest tekstem wykorzystywanym podczas importu i filtrowania. Zmiana skrótu aktualizuje powiązane wzory. Numer na liście i w szczegółach ma postać `{wydawca_key}-{wzor_numer}`. Na przykład przy skrócie `007`, numerze `P. 07` i wzorze `12` import używa `007-12`, a katalog pokazuje `P. 07-12`.
+Administrator może dodać serię, zmienić jej dane i opcjonalnie podać rok początkowy i końcowy w osobnych polach. ID do importu (`wydawca_id`) jest tekstem wykorzystywanym podczas importu i filtrowania. Zmiana ID aktualizuje powiązane wzory. Numer serii (`wydawca_key`) zachowuje pisownię z pocztówki. Na przykład przy ID `007`, numerze serii `P. 07` i wzorze `12` import używa `007-12`, a katalog pokazuje `P. 07-12`.
 
-Usunięcie jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory bez wydań pozostają w bazie z pustym skrótem wydawcy. Jeśli w tabeli wydawców brakuje kolumn lat działalności, aplikacja doda je przy pierwszym zapisie formularza.
+Usunięcie serii jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory bez wydań pozostają w bazie bez przypisanej serii. Jeśli w tabeli `wydawcy` brakuje kolumn dat skrajnych, aplikacja doda je przy pierwszym zapisie formularza.
 
 ### Pocztówki
 
-Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, tekstowe oznaczenie cenzury, numer cenzury ze słownika i numer wzoru. Zmiana numeru wzoru obejmuje wszystkie jego wydania. Przyciski „Dodaj miasto”, „Dodaj autora” i „Dodaj wydawcę” zapisują wpis słownikowy od razu i wybierają go w formularzu. Przypisanie do wzoru następuje po zapisaniu pocztówki. Nazwy różniące się tylko wielkością liter zwracają istniejący wpis. Przy dodawaniu wydawcy podaj też skrót do importu i numer z pocztówki.
+Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, tekstowe oznaczenie cenzury, numer cenzury ze słownika i numer wzoru. Zmiana numeru wzoru obejmuje wszystkie jego wydania. Przyciski „Dodaj miasto”, „Dodaj autora” i „Dodaj serię” zapisują wpis słownikowy od razu i wybierają go w formularzu. Przypisanie do wzoru następuje po zapisaniu pocztówki. Nazwy różniące się tylko wielkością liter zwracają istniejący wpis. Przy dodawaniu serii podaj też ID do importu i numer serii.
 
 Lista pozwala filtrować po roku, numerze cenzury i pełnej nazwie tagu. Wielkość liter w tagu nie ma znaczenia. Aby dodać tag do wyszukiwarki i formularza edycji, dopisz go do listy `AVAILABLE_TAGS` w pliku `server.py` i uruchom aplikację ponownie.
 
@@ -107,6 +107,6 @@ curl --fail-with-body \
   "$MY_URL/api/cards/import"
 ```
 
-Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w nazwie i łączy kolejne dwa jako awers i rewers. Dostosuj wydawcę, znak cenzury, miejscowość i podpis autora do wpisów w bazie. Po udanym imporcie serwer zwraca HTTP 201 i listę identyfikatorów w polu `wydania`.
+Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w nazwie i łączy kolejne dwa jako awers i rewers. Dostosuj ID serii do importu, znak cenzury, miejscowość i podpis autora do wpisów w bazie. Po udanym imporcie serwer zwraca HTTP 201 i listę identyfikatorów w polu `wydania`.
 
 Token działa tylko dla `POST /api/cards/import` przez 90 dni i wymaga zachowania uprawnień administratora przez właściciela. Możesz go wcześniej unieważnić na stronie tokenów. Tabela `import_tokens` powstaje automatycznie w bazie SQLite. Zawiera skróty SHA-256 tokenów. Nie wpisuj tokenu do adresu URL ani do repozytorium.

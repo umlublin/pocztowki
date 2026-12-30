@@ -41,7 +41,7 @@ def create_demo_data(root):
             );
             INSERT INTO miasta (miasto_id, miasto_nazwa, "default") VALUES (1, 'Lublin', TRUE), (2, 'Kraków', FALSE);
             INSERT INTO autorzy (autor_id, autor_nazwa) VALUES (1, 'Jan Kowalski'), (2, 'Anna Nowak');
-            INSERT INTO wydawcy VALUES ('1', '01', 'Wydawca demonstracyjny', NULL, NULL);
+            INSERT INTO wydawcy VALUES ('1', '01', 'Seria demonstracyjna', NULL, NULL);
             INSERT INTO cenzura VALUES (1, 'D1', '1960', NULL);
             INSERT INTO wzory VALUES (1, 'Panorama Lublina', 1, 1, 1, 1),
                                      (2, 'Rynek w Krakowie', 13, 2, 2, 1);
