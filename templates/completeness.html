@@ -28,7 +28,7 @@
     <h1>Kompletność</h1>
     {% if publisher %}
     <form method="get" class="search">
-        <label for="wydawca_id">Seria wydawnicza</label>
+        <label for="wydawca_id">Seria</label>
         <select id="wydawca_id" name="wydawca_id" onchange="this.form.submit()">
             {% for p in publishers %}
             <option value="{{ p.wydawca_id }}"{% if p.wydawca_id == publisher.wydawca_id %} selected{% endif %}>{{ p.wydawca_key }} — {{ p.wydawca_nazwa }}</option>
@@ -88,7 +88,7 @@
     </div>
     {{ pagination() }}
     {% else %}<p>W tej serii nie ma jeszcze wzorów.</p>{% endif %}
-    {% else %}<p>W katalogu nie ma jeszcze wydawców.</p>{% endif %}
+    {% else %}<p>W katalogu nie ma jeszcze serii.</p>{% endif %}
 </main>
 </body>
 </html>

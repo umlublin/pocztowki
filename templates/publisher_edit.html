@@ -3,31 +3,42 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    {% set title = 'Edycja wydawcy' if publisher else 'Dodaj wydawcę' %}
+    {% set title = 'Edycja serii' if publisher else 'Dodaj serię' %}
     <title>{{ title }} — Repozytorium Pocztówek</title>
     {% include 'photographers_style.html' %}
+    <style>
+        fieldset { border:0; margin:0; padding:0; max-width:600px; min-width:0 }
+        legend { font-weight:bold; padding:0; margin-bottom:10px }
+        .years { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px }
+    </style>
 </head>
 <body>
 {% include 'session_header.html' %}
 <main>
-    <a href="{{ url_for('publishers') }}">← Lista wydawców</a>
+    <a href="{{ url_for('publishers') }}">← Lista serii</a>
     <h1>{{ title }}</h1>
-    {% if publisher %}<p>Zmiana skrótu obejmie wszystkie wzory wydawcy. Przy kolejnych importach użyj nowego skrótu.</p>{% endif %}
+    {% if publisher %}<p>Zmiana ID do importu obejmie wszystkie wzory serii. Przy kolejnych importach użyj nowego ID.</p>{% endif %}
     <form id="publisher-form" action="{{ url_for('save_publisher', id=publisher.wydawca_id if publisher else none) }}">
-        {% for field, label in [('wydawca_id', 'Skrót do importu'), ('wydawca_key', 'Numer dokładnie jak na pocztówce'), ('wydawca_nazwa', 'Nazwa wydawcy')] %}
+        {% for field, label in [('wydawca_id', 'ID do importu'), ('wydawca_key', 'Numer serii'), ('wydawca_nazwa', 'Nazwa serii')] %}
         <div class="field">
             <label for="{{ field }}">{{ label }}</label>
             <input id="{{ field }}" name="{{ field }}" value="{{ publisher[field] or '' }}" required>
+            {% if field == 'wydawca_key' %}<small class="hint">Wpisz numer dokładnie tak, jak na pocztówce.</small>{% endif %}
         </div>
         {% endfor %}
-        {% for field, label in [('wydawca_rok_od', 'Od roku'), ('wydawca_rok_do', 'Do roku')] %}
-        <div class="field">
-            <label for="{{ field }}">{{ label }} (opcjonalnie)</label>
-            <input id="{{ field }}" name="{{ field }}" type="number" min="1000" max="9999" value="{{ publisher[field] or '' }}">
-        </div>
-        {% endfor %}
+        <fieldset>
+            <legend>Daty skrajne (opcjonalnie)</legend>
+            <div class="years">
+                {% for field, label in [('wydawca_rok_od', 'Od roku'), ('wydawca_rok_do', 'Do roku')] %}
+                <div class="field">
+                    <label for="{{ field }}">{{ label }}</label>
+                    <input id="{{ field }}" name="{{ field }}" type="number" min="1000" max="9999" value="{{ publisher[field] or '' }}">
+                </div>
+                {% endfor %}
+            </div>
+        </fieldset>
         <div class="actions">
-            <button type="submit">{{ 'Zapisz zmiany' if publisher else 'Dodaj wydawcę' }}</button>
+            <button type="submit">{{ 'Zapisz zmiany' if publisher else 'Dodaj serię' }}</button>
             <a href="{{ url_for('publishers') }}">Anuluj</a>
         </div>
         <p id="save-status" role="status"></p>

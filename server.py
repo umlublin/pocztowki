@@ -44,7 +44,7 @@ SEARCH_SORT_FIELDS = {
     'wzor_numer': ('Numer', 'wz.wzor_numer'),
     'miasto_nazwa': ('Miasto', 'm.miasto_nazwa'),
     'autor_nazwa': ('Autor', 'a.autor_nazwa'),
-    'wydawca_nazwa': ('Wydawca', 'pub.wydawca_nazwa'),
+    'wydawca_nazwa': ('Seria', 'pub.wydawca_nazwa'),
 }
 SQLITE_MAX_INTEGER = 2**63 - 1
 EDITABLE_DICTIONARIES = {
@@ -501,15 +501,15 @@ def edit_publisher(creating):
 
 def publisher_values(data):
     if not isinstance(data, dict):
-        raise ValueError('Brak danych wydawcy.')
+        raise ValueError('Brak danych serii.')
     values = {}
     for key in ('wydawca_id', 'wydawca_key', 'wydawca_nazwa'):
         value = data.get(key)
         if not isinstance(value, str) or not value.strip():
-            raise ValueError('Podaj skrót, numer z pocztówki i nazwę wydawcy.')
+            raise ValueError('Podaj ID do importu, numer serii i nazwę serii.')
         values[key] = value.strip()
     if re.search(r'[\s%#@+\-]', values['wydawca_id']):
-        raise ValueError('Skrót do importu nie może zawierać spacji ani znaków - % # @ +.')
+        raise ValueError('ID do importu nie może zawierać spacji ani znaków - % # @ +.')
     for key in ('wydawca_rok_od', 'wydawca_rok_do'):
         year = data.get(key)
         if year in (None, ''):
@@ -538,14 +538,14 @@ def save_publisher():
             if request.method != 'POST' and not conn.execute(
                 'SELECT 1 FROM wydawcy WHERE wydawca_id = ?', (old_id,)
             ).fetchone():
-                return jsonify(error='Wydawca nie istnieje.'), 404
+                return jsonify(error='Seria nie istnieje.'), 404
             if request.method == 'DELETE':
                 if conn.execute("""
                     SELECT 1 FROM wzory z JOIN wydanie w ON w.wzor_id = z.wzor_id
                     WHERE z.wydawca_id = ? LIMIT 1
                 """, (old_id,)).fetchone():
-                    return jsonify(error='Nie można usunąć wydawcy z przypisanymi pocztówkami.'), 409
-                # W schemacie katalogu wydawca_id jest NOT NULL. Pusty skrót jest zarezerwowany.
+                    return jsonify(error='Nie można usunąć serii z przypisanymi pocztówkami.'), 409
+                # W schemacie katalogu wydawca_id jest NOT NULL. Puste ID jest zarezerwowane.
                 conn.execute("UPDATE wzory SET wydawca_id = '' WHERE wydawca_id = ?", (old_id,))
                 conn.execute('DELETE FROM wydawcy WHERE wydawca_id = ?', (old_id,))
                 return jsonify(success=True)
@@ -573,9 +573,9 @@ def save_publisher():
     except ValueError as error:
         return jsonify(error=str(error)), 400
     except sqlite3.IntegrityError:
-        return jsonify(error='Skrót, numer z pocztówki lub nazwa wydawcy są już zajęte.'), 409
+        return jsonify(error='Istnieje już seria o takim ID do importu, numerze lub nazwie.'), 409
     except sqlite3.Error:
-        app.logger.exception('Błąd zapisu wydawcy')
+        app.logger.exception('Błąd zapisu serii')
         return jsonify(error='Nie udało się zapisać zmian.'), 500
 
 
@@ -983,9 +983,9 @@ def api_card_update(wydanie_id):
             field: read_card_integer(data, field, 0, None)
             for field, _ in reference_fields if field != 'wydawca_id'
         }
-        publisher = data['wydawca_id']
+        publisher = data.get('wydawca_id')
         if type(publisher) not in (str, int) or not str(publisher).strip():
-            raise ValueError('Wybierz wydawcę.')
+            raise ValueError('Wybierz serię.')
         references['wydawca_id'] = str(publisher).strip()
     except KeyError as error:
         return jsonify({'error': f'Brak wymaganego pola {error.args[0]}.'}), 400
@@ -1007,6 +1007,8 @@ def api_card_update(wydanie_id):
             if value is not None and conn.execute(
                 f'SELECT 1 FROM {table} WHERE {field} = ?', (value,)
             ).fetchone() is None:
+                if field == 'wydawca_id':
+                    return jsonify(error='Nie znaleziono wybranej serii.'), 400
                 return jsonify({'error': f'Nie znaleziono wpisu dla pola {field}.'}), 400
 
         if 'cenzura_id' in references:
@@ -1168,7 +1170,7 @@ def import_cards():
                     print_run = metadata['wydanie_naklad']
                     publisher = metadata['wydawca_id']
                     if conn.execute('SELECT 1 FROM wydawcy WHERE wydawca_id = ?', (publisher,)).fetchone() is None:
-                        raise ValueError(f'Nie znaleziono wydawcy {publisher}.')
+                        raise ValueError(f'Nie znaleziono serii o ID do importu „{publisher}”.')
                     author = import_reference(authors, alias, metadata['autor'], 'podpisu fotografa')
                     censor = import_reference(censorship, 'cenzura_numer', metadata['cenzura_numer'], 'znaku cenzury')
                     if metadata['miasto'] is None:

@@ -3,40 +3,47 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Wydawcy — Repozytorium Pocztówek</title>
+    <title>Serie — Repozytorium Pocztówek</title>
     {% include 'photographers_style.html' %}
 </head>
 <body>
 {% include 'session_header.html' %}
 <main>
-    <h1>Wydawcy</h1>
-    {% if user.is_admin %}<p><a href="{{ url_for('edit_publisher', creating=true) }}">Dodaj wydawcę</a></p>{% endif %}
+    <h1>Serie</h1>
+    {% if user.is_admin %}<p><a href="{{ url_for('edit_publisher', creating=true) }}">Dodaj serię</a></p>{% endif %}
     <form method="get" class="search">
-        <label for="q">Nazwa, skrót lub numer z pocztówki</label>
+        <label for="q">ID do importu, numer lub nazwa serii</label>
         <input id="q" name="q" type="search" value="{{ query }}">
         <button type="submit">Szukaj</button>
-        {% if query %}<a href="{{ url_for('publishers') }}">Pokaż wszystkich</a>{% endif %}
+        {% if query %}<a href="{{ url_for('publishers') }}">Pokaż wszystkie</a>{% endif %}
     </form>
     <p>Liczba wyników: {{ publishers|length }}</p>
     {% if publishers %}
     <div class="table-wrapper">
         <table>
-            <caption class="sr-only">Wydawcy i liczba ich pocztówek</caption>
+            <caption class="sr-only">Serie i liczba pocztówek w każdej serii</caption>
             <thead><tr>
-                <th scope="col">Wydawca</th>
-                <th scope="col">Skrót do importu</th>
-                <th scope="col">Numer na pocztówce</th>
-                <th scope="col">Od</th><th scope="col">Do</th>
+                <th scope="col">ID do importu</th>
+                <th scope="col">Numer serii</th>
+                <th scope="col">Nazwa serii</th>
+                <th scope="col">Daty skrajne</th>
                 {% if user.is_admin %}<th scope="col">Edycja</th>{% endif %}
             </tr></thead>
             <tbody>
             {% for p in publishers %}
                 <tr>
-                    <td><a href="{{ url_for('index', wydawca_id=p.wydawca_id) }}">{{ p.wydawca_nazwa }}</a> ({{ p.card_count }})</td>
                     <td>{{ p.wydawca_id }}</td>
                     <td>{{ p.wydawca_key }}</td>
-                    <td>{{ p.wydawca_rok_od or '—' }}</td>
-                    <td>{{ p.wydawca_rok_do or '—' }}</td>
+                    <td><a href="{{ url_for('index', wydawca_id=p.wydawca_id) }}">{{ p.wydawca_nazwa }}</a> ({{ p.card_count }})</td>
+                    <td>
+                        {%- if p.wydawca_rok_od and p.wydawca_rok_do -%}
+                            {{ p.wydawca_rok_od }}–{{ p.wydawca_rok_do }}
+                        {%- elif p.wydawca_rok_od -%}
+                            od {{ p.wydawca_rok_od }}
+                        {%- elif p.wydawca_rok_do -%}
+                            do {{ p.wydawca_rok_do }}
+                        {%- else -%}—{%- endif -%}
+                    </td>
                     {% if user.is_admin %}
                     <td>
                         <a href="{{ url_for('edit_publisher', creating=false, id=p.wydawca_id) }}">Edytuj<span class="sr-only"> {{ p.wydawca_nazwa }}</span></a>
@@ -51,13 +58,13 @@
             </tbody>
         </table>
     </div>
-    {% else %}<p>Nie znaleziono wydawców.</p>{% endif %}
+    {% else %}<p>Nie znaleziono serii.</p>{% endif %}
 </main>
 {% if user.is_admin %}
 <script>
     for (const button of document.querySelectorAll('[data-delete]')) {
         button.onclick = async () => {
-            if (!confirm('Usunąć wydawcę „' + button.dataset.name + '”? Wzory bez wydań pozostaną bez wydawcy.')) return;
+            if (!confirm('Usunąć serię „' + button.dataset.name + '”? Wzory bez wydań pozostaną bez przypisanej serii.')) return;
             button.disabled = true;
             try {
                 const response = await fetch(button.dataset.delete, {method: 'DELETE'});
