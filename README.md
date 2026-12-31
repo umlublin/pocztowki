@@ -107,6 +107,27 @@ curl --fail-with-body \
   "$MY_URL/api/cards/import"
 ```
 
-Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w nazwie i łączy kolejne dwa jako awers i rewers. Dostosuj ID serii do importu, znak cenzury, miejscowość i podpis autora do wpisów w bazie. Po udanym imporcie serwer zwraca HTTP 201 i listę identyfikatorów w polu `wydania`.
+Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w nazwie i łączy kolejne dwa jako awers i rewers. Dostosuj ID serii do importu, znak cenzury, miejscowość i podpis autora do wpisów w bazie.
+
+Serwer pomija duplikaty, także w tej samej paczce. Porównuje łącznie numer wydania, nakład, pełne oznaczenie cenzury, numer zamówienia i rok wydania. Pusty nakład lub rok traktuje jak 0. Opis wzoru, autor, miejscowość i tagi nie wpływają na porównanie. Serwer nie zapisuje skanów duplikatu ani nie zmienia istniejącego wydania.
+
+Jeśli dodano przynajmniej jedno wydanie, odpowiedź ma status HTTP 201. Jeśli wszystkie pary były duplikatami, serwer zwraca HTTP 200 i pustą listę `wydania`. Pole `wydania` zawiera wyłącznie ID nowych wydań, a `warnings` zawiera ostrzeżenia dla pominiętych par. Dla każdej takiej pary `wydanie_id` wskazuje istniejący rekord. Przykład odpowiedzi dla paczki z jednym nowym wydaniem i jednym duplikatem:
+
+```json
+{
+  "wydania": [124],
+  "warnings": [
+    {
+      "code": "duplicate",
+      "wydanie_id": 87,
+      "wydanie_numer": "27-6",
+      "awers": "prl_1337 Fragment parku.jpg",
+      "rewers": "prl_1338 27-6 5k A-43 +Puławy @E.Hartwig.jpg"
+    }
+  ]
+}
+```
+
+Skrypt `local_import.py` korzysta ze zmiennych `IMPORT_PATH` (katalog ze skanami), `MY_TOKEN` i `MY_URL`. Wysyła po jednej parze. Przy duplikacie wypisuje ostrzeżenie i zapisuje istniejący identyfikator w polu `id` lokalnego pliku JSON.
 
 Token działa tylko dla `POST /api/cards/import` przez 90 dni i wymaga zachowania uprawnień administratora przez właściciela. Możesz go wcześniej unieważnić na stronie tokenów. Tabela `import_tokens` powstaje automatycznie w bazie SQLite. Zawiera skróty SHA-256 tokenów. Nie wpisuj tokenu do adresu URL ani do repozytorium.

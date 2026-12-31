@@ -516,14 +516,23 @@
             const response = await fetch({{ url_for('import_cards')|tojson }}, {method: 'POST', body});
             const result = await response.json();
             if (!response.ok) throw new Error(result.error || 'Import nie powiódł się.');
-            importStatus.textContent = 'Dodane wydania: ';
-            result.wydania.forEach((id, index) => {
-                if (index) importStatus.append(', ');
+            importStatus.textContent = result.wydania.length ? 'Dodane wydania: ' : '';
+            function editionLink(id) {
                 const link = document.createElement('a');
                 link.href = `/view/${id}`;
                 link.textContent = id;
-                importStatus.append(link);
+                return link;
+            }
+            result.wydania.forEach((id, index) => {
+                if (index) importStatus.append(', ');
+                importStatus.append(editionLink(id));
             });
+            for (const warning of result.warnings || []) {
+                if (warning.code !== 'duplicate') continue;
+                if (importStatus.hasChildNodes()) importStatus.append(document.createElement('br'));
+                importStatus.append(`Pominięto duplikat (${warning.rewers}). Istniejące wydanie: `,
+                                    editionLink(warning.wydanie_id));
+            }
             await filtersReady;
             startSearch(activeFilters);
         } catch (error) {

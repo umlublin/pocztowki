@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 
+import local_import
 import server
 from demo_data import create_demo_data
 from migrate_authors import migrate
@@ -296,10 +297,93 @@ class CatalogTest(unittest.TestCase):
             'Authorization': 'Bearer ' + token,
         }, data={'files': [(io.BytesIO((self.images / '1.jpg').read_bytes()), name)
                            for name in ('prl_1337 Inny opis.jpg', reverse)]})
-        self.assertEqual(response.status_code, 201)
-        repeated = self.client.get(f"/api/card/{response.get_json()['wydania'][0]}").get_json()
-        self.assertEqual(repeated['wzor_id'], first_card['wzor_id'])
-        self.assertEqual(repeated['wzor_opis'], 'Fragment parku')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {'wydania': [], 'warnings': [{
+            'code': 'duplicate', 'wydanie_id': first, 'wydanie_numer': '27-6',
+            'awers': 'prl_1337 Inny opis.jpg', 'rewers': reverse,
+        }]})
+        self.assertFalse((self.images / '14.jpg').exists())
+        changed = self.post_scans('prl_1337 Inny opis.jpg', reverse.replace(' 0 ', ' 1000 '))
+        self.assertEqual(changed.status_code, 201)
+        sibling = self.client.get(f"/api/card/{changed.get_json()['wydania'][0]}").get_json()
+        self.assertEqual(sibling['wzor_id'], first_card['wzor_id'])
+        self.assertEqual(sibling['wzor_opis'], 'Fragment parku')
+        self.assertEqual(sibling['awers_id'], 14)
+
+    def test_import_skips_existing_and_same_batch_duplicates_without_saving_scans(self):
+        self.login('demo-admin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("""UPDATE wydanie SET wydanie_numer = '1-1', wydanie_cenzura = '',
+                          wydanie_zamowienie = '' WHERE wydanie_id = 1""")
+        response = self.post_scans(
+            'scan1 Inny opis.jpg', 'scan2 1-1 0 %1965 @Inny.jpg',
+            'scan3 Nowy.jpg', 'scan4 1-2 5k #kolor.jpg',
+            'scan5 Powtórka.jpg', 'scan6 1-2 5000.jpg',
+            'scan7 Ostatni.jpg', 'scan8 1-3 100.jpg',
+        )
+        self.assertEqual(response.status_code, 201, response.get_json())
+        result = response.get_json()
+        first, last = result['wydania']
+        self.assertEqual([(w['code'], w['wydanie_id'], w['awers']) for w in result['warnings']], [
+            ('duplicate', 1, 'scan1 Inny opis.jpg'), ('duplicate', first, 'scan5 Powtórka.jpg'),
+        ])
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM wydanie').fetchone()[0], 14)
+            self.assertEqual(db.execute('SELECT count(*) FROM wzory').fetchone()[0], 4)
+            self.assertEqual(db.execute('SELECT wydanie_id, awers_id, rewers_id FROM wydanie '
+                                        'WHERE wydanie_id > 12 ORDER BY wydanie_id').fetchall(),
+                             [(first, 3, 4), (last, 5, 6)])
+        self.assertEqual({p.name for p in self.images.glob('*.jpg')}, {f'{i}.jpg' for i in range(1, 7)})
+
+    def test_import_requires_all_five_fields_to_match(self):
+        self.login('demo-admin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO cenzura VALUES (2, 'A-43', '1960', NULL)")
+        base = '1-2 5000 A-43-X Z15 %1965'
+        values = [base, base.replace('1-2', '1-2-I'), base.replace('5000', '1000'),
+                  base.replace('A-43-X', 'A-43-Y'), base.replace('Z15', 'Z16'),
+                  base.replace('1965', '1966'), base]
+        scans = []
+        for i, value in enumerate(values):
+            scans.extend([f'scan{i*2+1} Awers.jpg', f'scan{i*2+2} {value}.jpg'])
+        response = self.post_scans(*scans)
+        self.assertEqual(response.status_code, 201, response.get_json())
+        result = response.get_json()
+        self.assertEqual(len(result['wydania']), 6)
+        self.assertEqual([w['wydanie_id'] for w in result['warnings']], [result['wydania'][0]])
+
+    def test_concurrent_imports_only_create_one_edition(self):
+        self.login('demo-admin')
+        token = self.client.post('/tokens', json={'name': 'Import'},
+                                 headers={'X-Token-Action': 'manage'}).get_json()['token']
+
+        def send():
+            return server.app.test_client().post('/api/cards/import', headers={
+                'Authorization': 'Bearer ' + token,
+            }, data={'files': [(io.BytesIO((self.images / '1.jpg').read_bytes()), name)
+                               for name in ('scan1 Opis.jpg', 'scan2 1-4 500.jpg')]})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(send) for _ in range(2)]
+            skipped, created = sorted([future.result() for future in futures], key=lambda r: r.status_code)
+        self.assertEqual((skipped.status_code, created.status_code), (200, 201))
+        self.assertEqual(created.get_json()['warnings'], [])
+        self.assertEqual(skipped.get_json()['warnings'][0]['wydanie_id'], created.get_json()['wydania'][0])
+
+    def test_local_import_records_duplicate_id_and_skips_retry(self):
+        with TemporaryDirectory() as folder, patch.object(local_import, 'IMPORT_PATH', folder), \
+                patch.object(local_import.requests, 'post') as post, patch('sys.stdout', new_callable=io.StringIO) as log:
+            for name in ('scan1 Opis.jpg', 'scan2 1-3 100.jpg'):
+                (Path(folder) / name).write_bytes((self.images / '1.jpg').read_bytes())
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {
+                'wydania': [], 'warnings': [{'code': 'duplicate', 'wydanie_id': 87}],
+            }
+            local_import.import_scans(folder)
+            self.assertEqual(local_import.read_status('scan1.json')['id'], 87)
+            self.assertIn('duplikat', log.getvalue())
+            local_import.import_scans(folder)
+            post.assert_called_once()
 
     def test_import_rolls_back_batch_when_later_pair_fails(self):
         self.login('demo-admin')
