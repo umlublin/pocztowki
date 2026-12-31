@@ -59,6 +59,8 @@
   -F "files=@prl_1337 Fragment parku.jpg" \
   -F "files=@prl_1338 27-6 5k A-43 +Puławy @E.Hartwig.jpg" \
   "<span id="origin"></span>{{ url_for('import_cards') }}"</pre>
+    <p>Jeśli pocztówka pochodzi z innej kolekcji, dopisz w nazwie rewersu przed <code>.jpg</code>
+        kod z listy <a href="{{ url_for('sources') }}">Źródła</a>, np. <code>&amp;Muzeum_Narodowe</code>.</p>
 </main>
 <script>
 document.getElementById('origin').textContent = location.origin;

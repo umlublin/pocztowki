@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Źródła — Repozytorium Pocztówek</title>
+    {% include 'photographers_style.html' %}
+    <style>
+        table { min-width: 0 }
+        td.source-actions { white-space: nowrap }
+        td button { margin-left: 12px; padding: 6px 10px }
+        code { color: #12695f; font-size: .95rem }
+        @media (max-width: 700px) {
+            .search input { width: 100%; box-sizing: border-box }
+            table, tbody, tr, td { display: block }
+            thead { display: none }
+            tr { padding: 12px 0; border-top: 1px solid #ddd }
+            td { padding: 5px 0; border: 0 }
+            td::before { content: attr(data-label) " "; font-size: .85rem; color: #526575 }
+        }
+    </style>
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <h1>Źródła</h1>
+    <p>Wybierz liczbę wydań, aby zobaczyć pocztówki z danego źródła.</p>
+    {% if user.is_admin %}
+    <p>Przy imporcie dopisz kod źródła na końcu nazwy rewersu, przed <code>.jpg</code>.
+        Bez kodu wydanie trafi do kolekcji prywatnej.</p>
+    <p><a href="{{ url_for('edit_source', source_id=none) }}">Dodaj źródło</a></p>
+    {% endif %}
+    <form method="get" class="search">
+        <label for="q">Nazwa lub adres strony</label>
+        <input id="q" name="q" type="search" value="{{ query }}">
+        <button type="submit">Szukaj</button>
+        {% if query %}<a href="{{ url_for('sources') }}">Pokaż wszystkie</a>{% endif %}
+    </form>
+    <p>Liczba wyników: {{ sources|length }}</p>
+    {% if sources %}
+    <table>
+        <caption class="sr-only">Lista źródeł pocztówek</caption>
+        <thead>
+            <tr>
+                <th scope="col">Źródło</th>
+                <th scope="col">Wydania</th>
+                <th scope="col">Strona internetowa</th>
+                {% if user.is_admin %}<th scope="col">Kod do importu</th><th scope="col">Edycja</th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+        {% for source in sources %}
+            <tr>
+                <td><strong>{{ source.zrodla_nazwa }}</strong></td>
+                <td data-label="Wydania"><a href="{{ url_for('index', zrodlo_id=source.zrodlo_id) }}">{{ source.edition_count }}<span class="sr-only"> — {{ source.zrodla_nazwa }}</span></a></td>
+                <td data-label="Strona">
+                    {% if source.link %}<a href="{{ source.zrodlo_url }}" target="_blank" rel="noopener noreferrer">{{ source.zrodlo_url }}</a>{% else %}—{% endif %}
+                </td>
+                {% if user.is_admin %}
+                <td data-label="Kod do importu"><code>{{ source.code }}</code></td>
+                <td class="source-actions">
+                    <a href="{{ url_for('edit_source', source_id=source.zrodlo_id) }}">Edytuj<span class="sr-only"> {{ source.zrodla_nazwa }}</span></a>
+                    {% if source.zrodlo_id != 1 and not source.edition_count %}
+                    <button type="button" data-delete="{{ url_for('delete_source', source_id=source.zrodlo_id) }}"
+                            data-name="{{ source.zrodla_nazwa }}">Usuń<span class="sr-only"> {{ source.zrodla_nazwa }}</span></button>
+                    {% endif %}
+                </td>
+                {% endif %}
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}<p>Nie znaleziono źródeł.</p>{% endif %}
+</main>
+{% if user.is_admin %}
+<script>
+    for (const button of document.querySelectorAll('[data-delete]')) {
+        button.onclick = async () => {
+            if (!confirm('Usunąć źródło „' + button.dataset.name + '”?')) return;
+            button.disabled = true;
+            try {
+                const response = await fetch(button.dataset.delete, {method: 'DELETE'});
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error);
+                location.reload();
+            } catch (error) {
+                alert(error.message);
+                button.disabled = false;
+            }
+        };
+    }
+</script>
+{% endif %}
+</body>
+</html>

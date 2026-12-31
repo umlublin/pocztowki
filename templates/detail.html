@@ -95,6 +95,7 @@
                 <div class="data-row"><span class="data-label">Cenzura:</span> <span id="cenzuraVal"></span></div>
                 <div class="data-row"><span class="data-label">Tagi:</span> <span id="tagsContainer"></span></div>
                 <div class="data-row"><span class="data-label">Zamówienie:</span> <span id="zamowienieVal"></span></div>
+                <div class="data-row"><span class="data-label">Źródło:</span> <span id="sourceVal"></span></div>
                 <div class="data-row" id="wydawcaRow" style="display:none;"><span class="data-label">Seria:</span> <span id="wydawcaVal"></span></div>
             </div>
 
@@ -135,6 +136,10 @@
                         <input type="text" id="editNumerWydania" class="form-control">
                     </div>
 
+                    <div class="data-row">
+                        <label class="data-label" for="editSource">Źródło:</label>
+                        <select id="editSource" class="form-control" required></select>
+                    </div>
                     <div class="data-row">
                         <label class="data-label">Rok wydania:</label>
                         <input type="number" id="editRok" class="form-control">
@@ -346,6 +351,17 @@
 
         document.getElementById('zamowienieVal').textContent = p.wydanie_zamowienie || "-";
 
+        const source = document.getElementById('sourceVal');
+        source.textContent = p.zrodla_nazwa || '—';
+        if (p.zrodlo_url && /^https?:\/\//i.test(p.zrodlo_url)) {
+            const link = document.createElement('a');
+            link.href = p.zrodlo_url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = p.zrodla_nazwa;
+            source.replaceChildren(link);
+        }
+
         if (p.wydawca_nazwa) {
             document.getElementById('wydawcaRow').style.display = 'block';
             document.getElementById('wydawcaVal').textContent = p.wydawca_nazwa;
@@ -399,11 +415,13 @@
         wydanie_naklad: 'editNaklad',
         wydanie_cenzura: 'editCenzuraOpis',
         cenzura_id: 'editCenzura',
+        zrodlo_id: 'editSource',
     };
 
     function fillEditSelect(id, items, valueKey, nameKey, selectedValue) {
         const select = document.getElementById(id);
-        select.replaceChildren(new Option('-- Wybierz --', ''));
+        select.replaceChildren();
+        if (!select.required) select.add(new Option('-- Wybierz --', ''));
         for (const item of items) {
             select.add(new Option(item[nameKey], item[valueKey]));
         }
@@ -472,6 +490,7 @@
         fillEditSelect('editCity', filtersData.miasta, 'miasto_id', 'miasto_nazwa', p.miasto_id);
         fillEditSelect('editAutor', filtersData.autorzy, 'autor_id', 'autor_nazwa', p.autor_id);
         fillEditSelect('editWydawca', filtersData.wydawcy, 'wydawca_id', 'wydawca_nazwa', p.wydawca_id);
+        fillEditSelect('editSource', filtersData.zrodla, 'zrodlo_id', 'zrodla_nazwa', p.zrodlo_id);
         fillEditSelect('editCenzura', filtersData.cenzura, 'cenzura_id', 'cenzura_numer', p.cenzura_id);
 
         document.getElementById('editOpis').value = p.wzor_opis ?? '';

@@ -10,11 +10,11 @@ def parse_kilo(text):
 def parse_postcard_meta(text: str) -> dict:
   """
   Parsuje ciąg znaków z metadanymi pocztówki.
-  Format: numer_wzoru naklad [cenzura] [zamowienie] [%rok] [@autor] [#tag ...] [+miejscowosc]
+  Format: numer_wzoru naklad [cenzura] [zamowienie] [%rok] [@autor] [#tag ...] [+miejscowosc] [&zrodlo]
   """
-  # 1. Rozdzielamy część pozycyjną (przed pierwszym znakiem %, @, # lub +)
+  # 1. Rozdzielamy część pozycyjną (przed pierwszym znakiem %, @, #, + lub &)
   #    od części z parametrami dodatkowymi.
-  match_extra = re.search(r"[%@#\+]", text)
+  match_extra = re.search(r"[%@#+&]", text)
   if match_extra:
     positional_part = text[: match_extra.start()].strip()
     extra_part = text[match_extra.start() :].strip()
@@ -36,13 +36,19 @@ def parse_postcard_meta(text: str) -> dict:
       "autor": None,
       "wydanie_tag": [],
       "miasto": None,
+      "zrodlo": None,
   }
 
   # 3. Parsowanie parametrów dodatkowych (łapie wszystko do kolejnego znacznika lub końca linii)
   #    Dzięki temu zadziałają też wartości ze spacjami, np. "@Jan Kowalski" czy "+Lublin Stare Miasto"
-  pattern = r"([%@#\+])([^%@#\+]+)"
+  pattern = r"([%@#+&])([^%@#+&]*)"
   for prefix, value in re.findall(pattern, extra_part):
     value = value.strip()
+    if prefix == "&":
+      if not value or result["zrodlo"] is not None:
+        raise ValueError("Podaj jeden niepusty kod źródła po &.")
+      result["zrodlo"] = value
+      continue
     if not value:
       continue
 

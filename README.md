@@ -89,9 +89,26 @@ Administrator może dodać serię, zmienić jej dane i opcjonalnie podać rok po
 
 Usunięcie serii jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory bez wydań pozostają w bazie bez przypisanej serii. Jeśli w tabeli `wydawcy` brakuje kolumn dat skrajnych, aplikacja doda je przy pierwszym zapisie formularza.
 
+### Źródła
+
+Każde wydanie ma własne źródło. Przy pierwszym połączeniu po aktualizacji aplikacja tworzy tabelę `zrodla` i przypisuje dotychczasowe wydania do źródła nr 1 „Kolekcja prywatna” (https://pocztowki.online). Migrację można też wykonać przed uruchomieniem serwera poleceniem `python migrate_sources.py instance/pocztowki.db`. Ponowne uruchomienie zachowuje przypisania.
+
+Na stronie „Źródła” (`/sources`) liczba wydań prowadzi do przefiltrowanej listy pocztówek. Administrator może dodawać i edytować źródła oraz usuwać te, do których nie przypisano żadnego wydania. Źródło nr 1 jest chronione przed usunięciem. Źródło wydania można zmienić w edycji pocztówki.
+
+Aby zaimportować egzemplarz z muzeum, dodaj źródło „Muzeum Narodowe” i skopiuj jego kod z listy do nazwy rewersu.
+
+```text
+st1001 Deutsches Haus.jpg
+st1002 STENG-87414-gM1 %1942 &Muzeum_Narodowe.jpg
+```
+
+Kod powstaje z nazwy źródła. Spacje i znaki interpunkcyjne między słowami zastępuje podkreślenie. Wielkość liter nie ma znaczenia. Zmiana nazwy może zmienić kod do kolejnych importów. Bez kodu import wybiera kolekcję prywatną. Nieznany kod, samo `&` lub kilka kodów na jednym rewersie powoduje wycofanie całej paczki.
+
+W „Kompletności” czerwona ramka oznacza wzór występujący wyłącznie w źródłach zewnętrznych. „Statystyka” podaje sumy dla całego katalogu, a poniżej liczbę wydań z innych źródeł i liczbę ich unikalnych wzorów. Wzór występujący również w kolekcji prywatnej wlicza się do tej drugiej grupy raz.
+
 ### Wzory
 
-Po zalogowaniu na stronie „Wzory” czerwona ramka oznacza wydanie, dla którego istnieje inne wydanie z identycznym numerem, nakładem, pełnym oznaczeniem cenzury, numerem zamówienia i rokiem. Porównanie obejmuje cały katalog, także egzemplarze z korespondencją. Przed usunięciem sprawdź rewersy i opisy. Pasujące wydania są widoczne również poza limitem pięciu kafelków. Link „Porównaj” otwiera drugie wydanie w nowej karcie.
+Po zalogowaniu na stronie „Wzory” czerwona ramka oznacza wydanie, dla którego istnieje inne wydanie z tego samego źródła z identycznym numerem, nakładem, pełnym oznaczeniem cenzury, numerem zamówienia i rokiem. Porównanie obejmuje cały katalog, także egzemplarze z korespondencją. Przed usunięciem sprawdź rewersy i opisy. Pasujące wydania są widoczne również poza limitem pięciu kafelków. Link „Porównaj” otwiera drugie wydanie w nowej karcie.
 
 Administrator może wybrać „Usuń duplikat”. Po potwierdzeniu serwer ponownie porównuje wskazaną parę w transakcji. Usuwa tylko wybrane wydanie. Wzór, pliki skanów i drugie wydanie pozostają bez zmian.
 
@@ -144,7 +161,7 @@ Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w
 
 Jeśli para skanów ma **niepusty tekst Markdown**, serwer zapisuje osobny egzemplarz z własnymi skanami i dodaje tag `#text` (w bazie `text`). Dotyczy to także ponownego przesłania identycznej treści. Poprzedni egzemplarz pozostaje bez zmian.
 
-Bez tekstu Markdown serwer pomija duplikaty, także w tej samej paczce. Sam tag `#text` lub plik zawierający tylko białe znaki nie wyłącza sprawdzania duplikatów. Serwer porównuje łącznie numer wydania, nakład, pełne oznaczenie cenzury, numer zamówienia i rok wydania. Pusty nakład lub rok traktuje jak 0. Opis wzoru, autor, miejscowość i tagi nie wpływają na porównanie. Serwer nie zapisuje skanów duplikatu ani nie zmienia istniejącego wydania.
+Bez tekstu Markdown serwer pomija duplikaty w obrębie tego samego źródła, także w tej samej paczce. Sam tag `#text` lub plik zawierający tylko białe znaki nie wyłącza sprawdzania duplikatów. Serwer porównuje łącznie numer wydania, nakład, pełne oznaczenie cenzury, numer zamówienia i rok wydania. Pusty nakład lub rok traktuje jak 0. Opis wzoru, autor, miejscowość i tagi nie wpływają na porównanie. Serwer nie zapisuje skanów duplikatu ani nie zmienia istniejącego wydania.
 
 Jeśli dodano przynajmniej jedno wydanie, odpowiedź ma status HTTP 201. Jeśli wszystkie pary były duplikatami, serwer zwraca HTTP 200 i pustą listę `wydania`. Pole `wydania` zawiera wyłącznie ID nowych wydań, a `warnings` zawiera ostrzeżenia dla pominiętych par. Dla każdej takiej pary `wydanie_id` wskazuje istniejący rekord. Przykład odpowiedzi dla paczki z jednym nowym wydaniem i jednym duplikatem:
 

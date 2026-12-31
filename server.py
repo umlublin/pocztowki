@@ -18,6 +18,7 @@ from waitress import serve
 from dotenv import find_dotenv, load_dotenv
 from markdown_it import MarkdownIt
 from parsers import pair_scans
+from migrate_sources import ensure_sources
 
 ENV_FILE = find_dotenv()
 if ENV_FILE:
@@ -109,6 +110,7 @@ def get_db():
         db = g._database = sqlite3.connect(DATABASE)
         db.row_factory = sqlite3.Row
         db.create_function('has_tag', 2, has_tag)
+        ensure_sources(db)
     return db
 
 @app.before_request
@@ -290,6 +292,9 @@ def api_filters():
 
     sort_fields = PATTERN_SORT_FIELDS if request.args.get('group') == 'wzor' else SEARCH_SORT_FIELDS
     return jsonify({
+        'zrodla': dict_list_from_rows(conn.execute(
+            'SELECT zrodlo_id, zrodla_nazwa FROM zrodla ORDER BY zrodlo_id != 1, zrodla_nazwa'
+        )),
         'miasta': cities,
         'autorzy': authors,
         'wydawcy': publishers,
@@ -349,11 +354,12 @@ def api_search():
     wydawca_filter = request.args.get('wydawca_id', type=str)
     wzor_numer = request.args.get('wzor_numer', type=str)
     cenzura_id = request.args.get('cenzura_id', type=int)
+    source_id = request.args.get('zrodlo_id', type=int)
     tag = request.args.get('tag', '').strip().casefold()
     sort_filter = request.args.get('sort')
     offset = request.args.get('offset', type=int, default=0)
     if any(value is not None and not 0 <= value <= SQLITE_MAX_INTEGER
-           for value in (rok_filter, miasto_filter, autor_filter, cenzura_id, pattern_id)):
+           for value in (rok_filter, miasto_filter, autor_filter, cenzura_id, pattern_id, source_id)):
         return jsonify({'error': 'Wartość filtra poza dozwolonym zakresem.'}), 400
     if not 0 <= offset <= SQLITE_MAX_INTEGER:
         return jsonify({'error': 'Przesunięcie wyników poza dozwolonym zakresem.'}), 400
@@ -364,7 +370,7 @@ def api_search():
     edition_fields = 'MAX(wyd.awers_id) AS awers_id' if patterns else """
         wyd.wydanie_id, wyd.wydanie_numer, wyd.wydanie_rok, wyd.wydanie_naklad,
         wyd.wydanie_tag, wyd.wydanie_cenzura, c.cenzura_numer, wyd.wydanie_zamowienie,
-        wyd.awers_id, wyd.rewers_id
+        wyd.awers_id, wyd.rewers_id, wyd.zrodlo_id
     """
     search_summary = not patterns and tag == 'text' and 'wydanie_podsumowanie' in edition_columns(conn)
     if search_summary:
@@ -411,6 +417,9 @@ def api_search():
     if wydawca_filter:
         sql += " AND wz.wydawca_id = ?"
         params.append(wydawca_filter)
+    if source_id is not None:
+        sql += " AND wyd.zrodlo_id = ?"
+        params.append(source_id)
     if pattern_id is not None:
         sql += " AND wz.wzor_id = ?"
         params.append(pattern_id)
@@ -443,7 +452,7 @@ def api_search():
 
 # Ten sam klucz służy do importu, oznaczania i usuwania duplikatów.
 EDITION_KEY_SQL = """
-    wydanie_numer, COALESCE(NULLIF(wydanie_naklad, ''), 0),
+    zrodlo_id, wydanie_numer, COALESCE(NULLIF(wydanie_naklad, ''), 0),
     NULLIF(wydanie_cenzura, ''), NULLIF(wydanie_zamowienie, ''),
     CAST(COALESCE(NULLIF(wydanie_rok, ''), 0) AS TEXT)
 """
@@ -573,6 +582,7 @@ def api_card_detail(wydanie_id):
                  a.autor_lata, \
                  a.autor_url, \
                  c.cenzura_numer, \
+                 src.zrodla_nazwa, src.zrodlo_url,
                  pub.wydawca_key, pub.wydawca_nazwa
           FROM wydanie wyd
                    LEFT JOIN wzory wz ON wyd.wzor_id = wz.wzor_id
@@ -580,6 +590,7 @@ def api_card_detail(wydanie_id):
                    LEFT JOIN autorzy a ON wz.autor_id = a.autor_id
                    LEFT JOIN cenzura c ON wyd.cenzura_id = c.cenzura_id
                    LEFT JOIN wydawcy pub ON wz.wydawca_id = pub.wydawca_id
+                   LEFT JOIN zrodla src ON src.zrodlo_id = wyd.zrodlo_id
           WHERE wyd.wydanie_id = ? \
           """
     cursor.execute(sql, (wydanie_id,))
@@ -677,8 +688,8 @@ def publisher_values(data):
         if not isinstance(value, str) or not value.strip():
             raise ValueError('Podaj ID do importu, numer serii i nazwę serii.')
         values[key] = value.strip()
-    if re.search(r'[\s%#@+\-]', values['wydawca_id']):
-        raise ValueError('ID do importu nie może zawierać spacji ani znaków - % # @ +.')
+    if re.search(r'[\s%#@+&\-]', values['wydawca_id']):
+        raise ValueError('ID do importu nie może zawierać spacji ani znaków - % # @ + &.')
     for key in ('wydawca_rok_od', 'wydawca_rok_do'):
         year = data.get(key)
         if year in (None, ''):
@@ -755,6 +766,112 @@ def save_publisher():
     except sqlite3.Error:
         app.logger.exception('Błąd zapisu serii')
         return jsonify(error='Nie udało się zapisać zmian.'), 500
+
+
+def valid_web_url(value):
+    try:
+        url = urlsplit(value)
+        url.port  # Sprawdzenie poprawności portu.
+        return (url.scheme in ('http', 'https') and bool(url.hostname)
+                and url.username is None and url.password is None
+                and not any(char.isspace() or ord(char) < 32 for char in value))
+    except ValueError:
+        return False
+
+
+def source_code(name):
+    # Nazwa musi dać się wpisać w nazwie pliku, bez separatorów metadanych.
+    return re.sub(r'[\W_]+', '_', name, flags=re.UNICODE).strip('_')
+
+
+@app.route('/zrodla')
+@app.route('/sources')
+def sources():
+    query = request.args.get('q', '').strip()
+    rows = get_db().execute("""
+        SELECT s.*, COUNT(w.wydanie_id) AS edition_count
+        FROM zrodla s LEFT JOIN wydanie w ON w.zrodlo_id = s.zrodlo_id
+        GROUP BY s.zrodlo_id
+        ORDER BY s.zrodlo_id != 1, s.zrodla_nazwa
+    """)
+    results = []
+    for row in rows:
+        code = '&' + source_code(row['zrodla_nazwa'])
+        if query and not any(query.casefold() in field.casefold()
+                             for field in (row['zrodla_nazwa'], row['zrodlo_url'] or '', code)):
+            continue
+        results.append(dict(row, code=code, link=valid_web_url(row['zrodlo_url'] or '')))
+    return render_template('sources.html', sources=results, query=query, user=get_user_data())
+
+
+@app.route('/sources/new', defaults={'source_id': None})
+@app.route('/sources/<int:source_id>/edit')
+def edit_source(source_id):
+    user = get_user_data()
+    if not user.get('is_admin'):
+        abort(403)
+    source = None
+    if source_id is not None:
+        source = get_db().execute('SELECT * FROM zrodla WHERE zrodlo_id = ?', (source_id,)).fetchone()
+        if not source:
+            abort(404)
+    return render_template('source_edit.html', source=source, user=user)
+
+
+@app.route('/api/sources', methods=['POST'], defaults={'source_id': None})
+@app.route('/api/sources/<int:source_id>', methods=['PUT'])
+def update_source(source_id):
+    if not get_user_data().get('is_admin'):
+        return jsonify(error='Edycja wymaga uprawnień administratora.'), 403
+    data = request.get_json(silent=True)
+    name = data.get('zrodla_nazwa') if isinstance(data, dict) else None
+    if not isinstance(name, str) or not source_code(name) or len(name.strip()) > 200:
+        return jsonify(error='Podaj nazwę źródła zawierającą litery lub cyfry, do 200 znaków.'), 400
+    name = name.strip()
+    url = data.get('zrodlo_url', '')
+    if not isinstance(url, str) or len(url.strip()) > 2048 or (url.strip() and not valid_web_url(url.strip())):
+        return jsonify(error='Podaj poprawny adres HTTP lub HTTPS albo pozostaw pole puste.'), 400
+    creating = source_id is None
+    try:
+        conn = get_db()
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            code = source_code(name)
+            for row in conn.execute('SELECT zrodla_nazwa FROM zrodla WHERE zrodlo_id IS NOT ?', (source_id,)):
+                if source_code(row['zrodla_nazwa']).casefold() == code.casefold():
+                    return jsonify(error=f'Źródło o kodzie &{code} już istnieje.'), 409
+            values = (name, url.strip() or None)
+            if creating:
+                source_id = conn.execute(
+                    'INSERT INTO zrodla (zrodla_nazwa, zrodlo_url) VALUES (?, ?)', values
+                ).lastrowid
+            elif not conn.execute('UPDATE zrodla SET zrodla_nazwa = ?, zrodlo_url = ? WHERE zrodlo_id = ?',
+                                  (*values, source_id)).rowcount:
+                return jsonify(error='Źródło nie istnieje.'), 404
+        return jsonify(success=True, zrodlo_id=source_id), 201 if creating else 200
+    except sqlite3.Error:
+        app.logger.exception('Nie udało się zapisać źródła %s', source_id)
+        return jsonify(error='Nie udało się zapisać źródła.'), 500
+
+
+@app.route('/api/sources/<int:source_id>', methods=['DELETE'])
+def delete_source(source_id):
+    if not get_user_data().get('is_admin'):
+        return jsonify(error='Usuwanie wymaga uprawnień administratora.'), 403
+    if source_id == 1:
+        return jsonify(error='Nie można usunąć domyślnego źródła kolekcji prywatnej.'), 409
+    try:
+        conn = get_db()
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute('SELECT 1 FROM wydanie WHERE zrodlo_id = ? LIMIT 1', (source_id,)).fetchone():
+                return jsonify(error='Nie można usunąć źródła z przypisanymi pocztówkami.'), 409
+            if not conn.execute('DELETE FROM zrodla WHERE zrodlo_id = ?', (source_id,)).rowcount:
+                return jsonify(error='Źródło nie istnieje.'), 404
+        return jsonify(success=True)
+    except sqlite3.Error:
+        app.logger.exception('Nie udało się usunąć źródła %s', source_id)
+        return jsonify(error='Nie udało się usunąć źródła.'), 500
 
 
 @app.route('/towns')
@@ -971,10 +1088,10 @@ def completeness():
     patterns = {}
     if publisher:
         rows = db.execute("""
-            SELECT z.wzor_numer, w.wydanie_id, w.awers_id
+            SELECT z.wzor_numer, w.wydanie_id, w.awers_id, w.zrodlo_id
             FROM wzory z LEFT JOIN wydanie w ON w.wzor_id = z.wzor_id
             WHERE z.wydawca_id = ?
-            ORDER BY w.wydanie_id IS NULL, w.wydanie_id
+            ORDER BY w.wydanie_id IS NULL, w.zrodlo_id != 1, w.wydanie_id
         """, (publisher_id,))
         images = Path(IMAGE_FOLDER)
         for row in rows:
@@ -983,8 +1100,11 @@ def completeness():
                 number = int(number)
             if not isinstance(number, int) or number < 1 or (selected and number not in selected):
                 continue
-            # Zachowaj wzór bez skanu, ale preferuj pierwsze wydanie z dostępnym awersem.
-            pattern = patterns.setdefault(number, dict(wydanie_id=row['wydanie_id'], awers_id=None))
+            # Zapytanie zwraca najpierw wydania prywatne, na końcu wzory bez wydań.
+            # Wybór dostępnej miniatury nie zmienia informacji o źródłach wzoru.
+            pattern = patterns.setdefault(number, dict(
+                wydanie_id=row['wydanie_id'], awers_id=None, external_only=row['zrodlo_id'] not in (None, 1)
+            ))
             scan = row['awers_id']
             if pattern['awers_id'] is None and scan is not None and (images / f'{scan}.jpg').is_file():
                 pattern.update(wydanie_id=row['wydanie_id'], awers_id=scan)
@@ -1007,7 +1127,9 @@ def statistics():
     counts = get_db().execute("""
         SELECT (SELECT COUNT(*) FROM wzory) AS patterns,
                (SELECT COUNT(*) FROM wydanie) AS editions,
-               (SELECT COUNT(*) FROM wydawcy) AS publishers
+               (SELECT COUNT(*) FROM wydawcy) AS publishers,
+               (SELECT COUNT(DISTINCT wzor_id) FROM wydanie WHERE zrodlo_id != 1) AS external_patterns,
+               (SELECT COUNT(*) FROM wydanie WHERE zrodlo_id != 1) AS external_editions
     """).fetchone()
     return render_template('statistics.html', counts=counts, user=get_user_data())
 
@@ -1101,16 +1223,8 @@ def update_photographer(author_id):
         values[field] = value.strip()
     if not values['autor_nazwa']:
         return jsonify({'error': 'Podaj imię i nazwisko fotografa.'}), 400
-    if values['autor_url']:
-        try:
-            url = urlsplit(values['autor_url'])
-            if (url.scheme not in ('http', 'https') or not url.hostname
-                    or url.username is not None or url.password is not None
-                    or any(char.isspace() or ord(char) < 32 for char in values['autor_url'])):
-                raise ValueError
-            url.port  # Sprawdzenie poprawności portu.
-        except ValueError:
-            return jsonify({'error': 'Link do biogramu musi być poprawnym adresem HTTP lub HTTPS.'}), 400
+    if values['autor_url'] and not valid_web_url(values['autor_url']):
+        return jsonify({'error': 'Link do biogramu musi być poprawnym adresem HTTP lub HTTPS.'}), 400
     try:
         conn = get_db()
         signature = author_signature_column(conn)
@@ -1150,6 +1264,8 @@ def api_card_update(wydanie_id):
     )
     if not isinstance(data, dict):
         return jsonify({'error': 'Oczekiwano obiektu JSON z danymi edycji.'}), 400
+    if 'zrodlo_id' in data:
+        reference_fields += (('zrodlo_id', 'zrodla'),)
     if 'cenzura_id' in data:
         reference_fields += (('cenzura_id', 'cenzura'),)
 
@@ -1175,6 +1291,8 @@ def api_card_update(wydanie_id):
             field: read_integer(data, field, 0, None)
             for field, _ in reference_fields if field != 'wydawca_id'
         }
+        if 'zrodlo_id' in references and not references['zrodlo_id']:
+            raise ValueError('Wybierz źródło.')
         publisher = data.get('wydawca_id')
         if type(publisher) not in (str, int) or not str(publisher).strip():
             raise ValueError('Wybierz serię.')
@@ -1203,8 +1321,9 @@ def api_card_update(wydanie_id):
                     return jsonify(error='Nie znaleziono wybranej serii.'), 400
                 return jsonify({'error': f'Nie znaleziono wpisu dla pola {field}.'}), 400
 
-        if 'cenzura_id' in references:
-            edition_values['cenzura_id'] = references.pop('cenzura_id')
+        for field in ('cenzura_id', 'zrodlo_id'):
+            if field in references:
+                edition_values[field] = references.pop(field)
         if 'wydanie_markdown' in edition_values or 'wydanie_podsumowanie' in edition_values:
             ensure_description_columns(conn)
         edition_assignments = ', '.join(f'{column} = ?' for column in edition_values)
@@ -1316,7 +1435,7 @@ def find_duplicate_edition(conn, metadata):
     return conn.execute(f"""
         SELECT wydanie_id FROM wydanie
         WHERE ({EDITION_KEY_SQL}) IS (
-            :wydanie_numer, :wydanie_naklad, :wydanie_cenzura, :wydanie_zamowienie, CAST(:wydanie_rok AS TEXT)
+            :zrodlo_id, :wydanie_numer, :wydanie_naklad, :wydanie_cenzura, :wydanie_zamowienie, CAST(:wydanie_rok AS TEXT)
         )
         ORDER BY wydanie_id LIMIT 1
     """, metadata).fetchone()
@@ -1354,9 +1473,20 @@ def import_cards():
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
 
+                sources = {
+                    source_code(name).casefold(): source_id
+                    for source_id, name in conn.execute('SELECT zrodlo_id, zrodla_nazwa FROM zrodla')
+                }
                 ensure_description_columns(conn)
                 for pair in pairs:
                     front, reverse, metadata = pair.front, pair.reverse, pair.metadata
+                    metadata['zrodlo_id'] = 1
+                    if metadata['zrodlo'] is not None:
+                        code = metadata['zrodlo']
+                        source_id = sources.get(source_code(code).casefold())
+                        if source_id is None:
+                            raise ValueError(f'Nieznany kod &{code}. Sprawdź kod na stronie „Źródła”.')
+                        metadata['zrodlo_id'] = source_id
                     # Korespondencja wyróżnia egzemplarz nawet przy identycznych danych wydania.
                     description = read_markdown(pair.markdown)
                     existing = None if description else find_duplicate_edition(conn, metadata)
@@ -1407,10 +1537,10 @@ def import_cards():
                     edition = conn.execute(
                         'INSERT INTO wydanie (wzor_id, cenzura_id, wydanie_naklad, awers_id, rewers_id, '
                         'wydanie_numer, wydanie_rok, wydanie_cenzura, wydanie_zamowienie, wydanie_tag, '
-                        'wydanie_markdown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'wydanie_markdown, zrodlo_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         (pattern_id, censor, print_run, next_id, next_id + 1, metadata['wydanie_numer'],
                          metadata['wydanie_rok'], metadata['wydanie_cenzura'], metadata['wydanie_zamowienie'],
-                         ",".join(tags), description),
+                         ",".join(tags), description, metadata['zrodlo_id']),
                     )
                     editions.append(edition.lastrowid)
                     for file in (front, reverse):
