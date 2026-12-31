@@ -36,6 +36,20 @@ class CatalogTest(unittest.TestCase):
             'wydanie_rok': '1970', 'miasto_id': '2', 'autor_id': '2', 'wydawca_id': '1',
         }
 
+    def test_patterns_group_before_pagination_and_keep_duplicate_edition_numbers(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE wydanie SET wydanie_numer = 'I', wydanie_rok = 1960 WHERE wydanie_id <= 2")
+            db.execute("UPDATE wzory SET wzor_numer = 1")
+        self.assertIn('Wydania', self.client.get('/wzory').get_data(as_text=True))
+        first, second = self.client.get('/api/search?group=wzor').get_json()
+        self.assertEqual((first['liczba_wydan'], len(first['wydania']), first['awers_id']), (10, 5, 1))
+        self.assertEqual([e['wydanie_numer'] for e in first['wydania'][:2]], ['I', 'I'])
+        self.assertEqual(len(second['wydania']), 2)
+        self.assertEqual(self.client.get('/api/search?group=wzor&offset=1').get_json(), [second])
+        self.assertEqual(self.client.get('/api/search?group=wzor&rok=1960').get_json(), [first])
+        cards = self.client.get('/api/search?wzor_id=2').get_json()
+        self.assertEqual([card['wydanie_id'] for card in cards], [11, 12])
+
     def login(self, user_id):
         with self.client.session_transaction() as session:
             session['user'] = {'userinfo': {'sub': user_id, 'nickname': 'Jan & Ola'}}
