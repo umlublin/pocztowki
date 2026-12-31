@@ -431,7 +431,7 @@ def add_editions(conn, patterns):
     editions = conn.execute(f"""
         SELECT * FROM (
             SELECT w.wzor_id, w.wydanie_id, w.wydanie_numer, w.wydanie_rok,
-                   w.wydanie_naklad, w.wydanie_zamowienie, c.cenzura_numer,
+                   w.wydanie_naklad, w.wydanie_zamowienie, w.wydanie_tag, c.cenzura_numer,
                    COUNT(*) OVER (PARTITION BY w.wzor_id) AS total,
                    ROW_NUMBER() OVER (PARTITION BY w.wzor_id ORDER BY w.wydanie_rok, w.wydanie_id) AS position
             FROM wydanie w LEFT JOIN cenzura c ON c.cenzura_id = w.cenzura_id

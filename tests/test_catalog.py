@@ -36,6 +36,15 @@ class CatalogTest(unittest.TestCase):
             'wydanie_rok': '1970', 'miasto_id': '2', 'autor_id': '2', 'wydawca_id': '1',
         }
 
+    def test_patterns_show_edition_tags_without_edition_filters(self):
+        patterns = self.client.get('/wzory').get_data(as_text=True)
+        cards = self.client.get('/').get_data(as_text=True)
+        for field in ('tag', 'rok', 'cenzura_id'):
+            self.assertNotIn(f'name="{field}"', patterns)
+            self.assertIn(f'name="{field}"', cards)
+        first = self.client.get('/api/search?group=wzor').get_json()[0]
+        self.assertEqual(first['wydania'][0]['wydanie_tag'], 'panorama')
+
     def test_patterns_group_before_pagination_and_keep_duplicate_edition_numbers(self):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE wydanie SET wydanie_numer = 'I', wydanie_rok = 1960 WHERE wydanie_id <= 2")
