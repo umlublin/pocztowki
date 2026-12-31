@@ -7,16 +7,17 @@ from parsers import parse_postcard_meta
 from dotenv import find_dotenv, load_dotenv
 from os import environ as env
 
-# IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/61-Z Ruch-Wieleobrazów crop/'  #zaimportowane
-#IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27-Z Ruch-Wieleobrazów crop/' #zaimportowane
-# IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch-z allegro/'
-#IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch Nowy skan crop/'
-
 SCAN_FILENAME = re.compile(r'(?P<prefix>.*?(?<![0-9])(?P<number>[0-9]{1,19}))\s+(?P<metadata>.+)\.jpg', re.IGNORECASE)
 ENV_FILE = find_dotenv()
 if ENV_FILE:
     print("Load .env values from", ENV_FILE)
     load_dotenv(ENV_FILE)
+
+IMPORT_PATH = env.get("IMPORT_PATH")
+# IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/61-Z Ruch-Wieleobrazów crop/'  #zaimportowane
+#IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27-Z Ruch-Wieleobrazów crop/' #zaimportowane
+# IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch-z allegro/'
+#IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch Nowy skan crop/'
 
 MY_TOKEN = env.get("MY_TOKEN")
 MY_URL = env.get("MY_URL")
@@ -54,7 +55,7 @@ def read_postcard_scans(files):
     for front, reverse in zip(scans[::2], scans[1::2]):
         metadata = parse_postcard_meta(reverse[2])
         # print(metadata)
-        if not metadata or not metadata['autor'].strip():
+        if not metadata or not metadata['wydanie_numer'].strip():
             raise ValueError(f'Nieprawidłowe dane rewersu: {reverse[1].name}.')
         if max(int(metadata['wydanie_naklad']), int(metadata['wzor_numer'])) > 10_000_000:
             raise ValueError(f'Za duża wartość liczbowa w nazwie: {reverse[1].name}.')
@@ -72,17 +73,27 @@ def send_to_server(prefix, front_filename, reverse_filename):
     print(front_filename.name)
     print(reverse_filename.name)
     try:
-      response=requests.post(f"{MY_URL}/api/cards/import",
-                  files=[('files',(front_filename.name,open(front_filename,'rb'))),
-                         ('files',(reverse_filename.name,open(reverse_filename,'rb')))
-                         ],timeout=30, headers={"Authorization": f"Bearer {MY_TOKEN}"})
-      if response.status_code == 201:
-        print("Sukces:", response.json()['wydania'][0])
-        return response.json()['wydania'][0]
-      if response.status_code == 400:
-        print("Validation error:", response.json())
+        with front_filename.open('rb') as front, reverse_filename.open('rb') as reverse:
+            response = requests.post(
+                f"{MY_URL}/api/cards/import",
+                files=[('files', (front_filename.name, front)), ('files', (reverse_filename.name, reverse))],
+                timeout=30, headers={"Authorization": f"Bearer {MY_TOKEN}"}
+            )
+        if response.status_code in (200, 201):
+            result = response.json()
+            for warning in result.get('warnings', []):
+                if warning['code'] == 'duplicate':
+                    print(f"Ostrzeżenie: {prefix} to duplikat wydania ID {warning['wydanie_id']}.")
+                    return warning['wydanie_id']
+            if result['wydania']:
+                print("Sukces:", result['wydania'][0])
+                return result['wydania'][0]
+        elif response.status_code == 400:
+            print("Validation error:", response.json())
+        else:
+            response.raise_for_status()
     except requests.exceptions.RequestException as e:
-      print("Error:", e)
+        print("Error:", e)
     return None
 
 def import_scans(input_pattern):
@@ -92,4 +103,6 @@ def import_scans(input_pattern):
     read_postcard_scans(files)
 
 if __name__ == '__main__':
+    if not IMPORT_PATH:
+        raise SystemExit('Ustaw IMPORT_PATH na katalog ze skanami.')
     import_scans(IMPORT_PATH)

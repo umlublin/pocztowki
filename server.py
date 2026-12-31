@@ -1146,7 +1146,6 @@ def read_postcard_scans(files):
     pairs = []
     for front, reverse in zip(scans[::2], scans[1::2]):
         metadata = parse_postcard_meta(reverse[2])
-        print(metadata)
         if not metadata or not metadata['wydanie_numer'].strip():
             raise ValueError(f'Nieprawidłowe dane rewersu: {reverse[1].name}.')
         if max(int(metadata['wydanie_naklad']), int(metadata['wzor_numer'])) > SQLITE_MAX_INTEGER:
@@ -1222,6 +1221,19 @@ def valid_import_token(header):
     return row is not None and row['owner'] in admins
 
 
+def find_duplicate_edition(conn, metadata):
+    # Pełne oznaczenie cenzury może zawierać więcej członów niż numer słownikowy.
+    return conn.execute("""
+        SELECT wydanie_id FROM wydanie
+        WHERE wydanie_numer = :wydanie_numer
+          AND COALESCE(NULLIF(wydanie_naklad, ''), 0) = :wydanie_naklad
+          AND NULLIF(wydanie_cenzura, '') IS :wydanie_cenzura
+          AND NULLIF(wydanie_zamowienie, '') IS :wydanie_zamowienie
+          AND CAST(COALESCE(NULLIF(wydanie_rok, ''), 0) AS TEXT) = CAST(:wydanie_rok AS TEXT)
+        ORDER BY wydanie_id LIMIT 1
+    """, metadata).fetchone()
+
+
 @app.route('/api/cards/import', methods=['POST'])
 def import_cards():
     if 'Authorization' in request.headers:
@@ -1239,6 +1251,7 @@ def import_cards():
         image_folder.mkdir(parents=True, exist_ok=True)
         saved = []
         editions = []
+        warnings = []
         with conn:
             conn.execute('BEGIN IMMEDIATE')
             try:
@@ -1248,14 +1261,24 @@ def import_cards():
                 disk_max = max((int(path.stem) for path in image_folder.iterdir()
                                 if re.fullmatch(r'[0-9]+\.jpg', path.name, re.IGNORECASE)), default=0)
                 next_id = max(existing_max, disk_max) + 1
-                if next_id + 2 * len(pairs) - 1 > SQLITE_MAX_INTEGER:
-                    raise ValueError('Brak wolnych numerów skanów.')
                 alias = author_signature_column(conn)
                 authors = conn.execute(f'SELECT autor_id, {alias} FROM autorzy').fetchall()
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
 
                 for front, reverse, description, metadata in pairs:
+                    existing = find_duplicate_edition(conn, metadata)
+                    if existing is not None:
+                        warnings.append({
+                            'code': 'duplicate',
+                            'wydanie_id': existing['wydanie_id'],
+                            'wydanie_numer': metadata['wydanie_numer'],
+                            'awers': front.filename,
+                            'rewers': reverse.filename,
+                        })
+                        continue
+                    if next_id + 1 > SQLITE_MAX_INTEGER:
+                        raise ValueError('Brak wolnych numerów skanów.')
                     print_run = metadata['wydanie_naklad']
                     publisher = metadata['wydawca_id']
                     if conn.execute('SELECT 1 FROM wydawcy WHERE wydawca_id = ?', (publisher,)).fetchone() is None:
@@ -1306,7 +1329,7 @@ def import_cards():
                 for path in saved:
                     path.unlink(missing_ok=True)
                 raise
-        return jsonify({'wydania': editions}), 201
+        return jsonify(wydania=editions, warnings=warnings), 201 if editions else 200
     except ValueError as error:
         return jsonify({'error': str(error)}), 400
     except (sqlite3.Error, OSError):
