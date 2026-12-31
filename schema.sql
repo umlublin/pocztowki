@@ -16,7 +16,7 @@ CREATE TABLE import_tokens (
 
 CREATE TABLE miasta (miasto_id INTEGER PRIMARY KEY AUTOINCREMENT, miasto_nazwa TEXT NOT NULL, aliases TEXT, "default" INTEGER);
 
-CREATE TABLE wydanie (wydanie_id INTEGER PRIMARY KEY AUTOINCREMENT, wzor_id INTEGER NOT NULL, wydanie_numer TEXT NOT NULL, wydanie_rok TEXT (4) NOT NULL, wydanie_tag TEXT, cenzura_id INTEGER, wydanie_cenzura TEXT, wydanie_naklad INTEGER, wydanie_zamowienie TEXT, awers_id INTEGER UNIQUE, rewers_id INTEGER UNIQUE, wydanie_markdown TEXT);
+CREATE TABLE wydanie (wydanie_id INTEGER PRIMARY KEY AUTOINCREMENT, wzor_id INTEGER NOT NULL, wydanie_numer TEXT NOT NULL, wydanie_rok TEXT (4) NOT NULL, wydanie_tag TEXT, cenzura_id INTEGER, wydanie_cenzura TEXT, wydanie_naklad INTEGER, wydanie_zamowienie TEXT, awers_id INTEGER UNIQUE, rewers_id INTEGER UNIQUE, wydanie_markdown TEXT, wydanie_podsumowanie TEXT);
 
 CREATE TABLE wydawcy (wydawca_id TEXT (10) PRIMARY KEY, wydawca_nazwa TEXT NOT NULL UNIQUE, wydawca_key TEXT (10), wydawca_rok_od INTEGER, wydawca_rok_do INTEGER, wydawca_wzory_zakres TEXT);
 

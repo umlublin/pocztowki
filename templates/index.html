@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ 'Wzory' if patterns else 'Repozytorium Pocztówek' }}</title>
+    {% set page_title = 'Transkrybcja' if transcriptions else 'Wzory' if patterns else 'Repozytorium Pocztówek' %}
+    <title>{{ page_title }}</title>
     <style>
         /* (Te same style co wcześniej - skrócone dla czytelności) */
         :root {
@@ -161,7 +162,16 @@
         .duplicate > a { display: flex; flex-direction: column; flex: 1; color: inherit; text-decoration: none; }
         .more-editions { display: inline-block; margin-top: 8px; }
         {% else %}
-        .number-column { width: 155px; }
+        .number-column { width: {{ 200 if transcriptions else 155 }}px; }
+        {% if transcriptions %}
+        .edition-summary {
+            margin-top: 10px;
+            padding-left: 10px;
+            border-left: 3px solid #12695f;
+            color: #20384c;
+            line-height: 1.4;
+        }
+        {% else %}
         .details-column { width: 30%; }
         .edition-details {
             color: #526575;
@@ -174,13 +184,14 @@
             font-weight: bold;
         }
         {% endif %}
+        {% endif %}
     </style>
 </head>
 <body>
 {% include 'session_header.html' %}
 <div class="container">
     <header>
-        <h1 style="text-align:center; color:#2c3e50;">{{ 'Wzory' if patterns else 'Repozytorium Pocztówek' }}</h1>
+        <h1 style="text-align:center; color:#2c3e50;">{{ page_title }}</h1>
         <form id="searchForm" action="{{ request.path }}" method="get" class="search-box">
             <input type="text" name="q" placeholder="Szukaj...">
             <select id="wydawca_id" name="wydawca_id" aria-label="Seria">
@@ -196,12 +207,14 @@
             <input type="hidden" name="wzor_id">
             {% if not patterns %}
             <input type="number" name="rok" min="0" step="1" placeholder="Rok wydania" aria-label="Rok wydania">
+            {% if not transcriptions %}
             <select id="tag" name="tag" aria-label="Tag">
                 <option value="">-- Dowolny tag --</option>
                 {% for tag in tags %}
                 <option value="{{ tag }}">{{ tag }}</option>
                 {% endfor %}
             </select>
+            {% endif %}
             <select id="cenzura_id" name="cenzura_id" aria-label="Numer cenzury">
                 <option value="">-- Dowolna cenzura --</option>
             </select>
@@ -224,7 +237,9 @@
                     <th class="number-column">{{ 'Wzór' if patterns else 'Wydanie' }}</th>
                     <th class="preview-column">Awers</th>
                     <th class="description-column">{{ 'Dane pocztówki' if patterns else 'Dane wzoru' }}</th>
+                    {% if not transcriptions %}
                     <th class="details-column">{{ 'Wydania' if patterns else 'Dane szczegółowe' }}</th>
+                    {% endif %}
                 </tr>
                 </thead>
                 <tbody id="resultsBody">
@@ -390,7 +405,7 @@
                 <div style="font-size:0.9em; color:#555;"></div>
                 <div style="font-size:0.8em;"></div>
             </td>
-            <td class="edition-details"></td>
+            {% if not transcriptions %}<td class="edition-details"></td>{% endif %}
         `;
         const [number, preview, details, edition] = tr.cells;
         const imageId = String(p.awers_id);
@@ -416,6 +431,14 @@
         renderEditions(edition, p);
         {% else %}
         number.textContent = p.wydanie_numer || 'Brak numeru';
+        {% if transcriptions %}
+        if (p.wydanie_podsumowanie) {
+            const summary = document.createElement('div');
+            summary.className = 'edition-summary';
+            summary.textContent = p.wydanie_podsumowanie;
+            details.append(summary);
+        }
+        {% else %}
         if (p.wzor_id != null) {
             const link = document.createElement('a');
             link.className = 'pattern-link';
@@ -424,6 +447,7 @@
             edition.append(link);
         }
         appendEditionDetails(edition, p, 'nieznany');
+        {% endif %}
         {% endif %}
         tbody.appendChild(tr);
     }
@@ -434,6 +458,7 @@
         pendingRequest = controller;
         const params = new URLSearchParams(activeFilters);
         {% if patterns %}params.set('group', 'wzor');{% endif %}
+        {% if transcriptions %}params.set('tag', 'text');{% endif %}
         params.set('offset', currentOffset);
         loading.style.display = 'block';
         moreButton.hidden = true;

@@ -1,4 +1,6 @@
 <section id="editionEditor" hidden>
+    <label class="editor-heading" for="editSummary">Podsumowanie treści pocztówki</label>
+    <input id="editSummary" type="text" form="editForm" placeholder="Np. List pielęgniarki do domu">
     <div class="editor-heading">
         <label for="editMarkdown">Opis wydania (Markdown)</label>
         <button type="button" id="togglePreview" aria-controls="markdownPreview">Podgląd</button>
@@ -25,10 +27,11 @@
         padding:6px 10px; cursor:pointer; font-size:14px;
     }
     #markdownTools button:hover, #togglePreview:hover { background:#e2eeef }
-    #editMarkdown, #markdownPreview {
+    #editSummary, #editMarkdown, #markdownPreview {
         width:100%; box-sizing:border-box; border:1px solid #becdd6; border-radius:4px;
         padding:12px; margin:8px 0 16px;
     }
+    #editSummary { font: inherit; margin-top: 0 }
     #editMarkdown { font:15px/1.5 monospace; resize:vertical }
 </style>
 <script>

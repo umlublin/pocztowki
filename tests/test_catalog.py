@@ -409,8 +409,91 @@ class CatalogTest(unittest.TestCase):
             (io.BytesIO(jpg), 'st1002 STENG-87414-gM1 %1942.jpg'),
             (io.BytesIO(b'Nie nadpisuj'), 'st1001.md'),
         ]})
-        self.assertEqual(retry.json['warnings'][0]['wydanie_id'], first['wydanie_id'])
+        self.assertEqual(retry.status_code, 201)
+        self.assertEqual(retry.json['warnings'], [])
+        copy_id, = retry.json['wydania']
+        self.assertNotEqual(copy_id, first['wydanie_id'])
+        copy = self.client.get(f'/api/card/{copy_id}').json
+        self.assertEqual(copy['wydanie_markdown'], 'Nie nadpisuj')
+        self.assertEqual(copy['wydanie_tag'], 'text')
         self.assertEqual(self.client.get(f"/api/card/{first['wydanie_id']}").json['wydanie_markdown'], text)
+
+    def test_import_of_written_copy_keeps_blank_original_and_skips_empty_markdown(self):
+        self.login('demo-admin')
+        original = self.post_scans('p1 Teatr.jpg', 'p2 1-8 5k D1 Z14 %1942.jpg').json['wydania'][0]
+        before = self.client.get(f'/api/card/{original}').json
+        files = []
+        for i, tags, text in [(3, '#kolor #TEXT #text', 'List do domu'), (5, '', ' \n '),
+                              (7, '#text', None), (9, '#ramka', 'Kartka z wakacji')]:
+            files.extend([(io.BytesIO(b'awers'), f'p{i} Teatr.jpg'),
+                          (io.BytesIO(b'rewers'), f'p{i+1} 1-8 5k D1 Z14 %1942 {tags}.jpg')])
+            if text is not None:
+                files.append((io.BytesIO(text.encode()), f'p{i}.md'))
+        token = self.client.post('/tokens', json={'name': 'Import'},
+                                 headers={'X-Token-Action': 'manage'}).json['token']
+        result = server.app.test_client().post('/api/cards/import', headers={
+            'Authorization': 'Bearer ' + token,
+        }, data={'files': files})
+        self.assertEqual(result.status_code, 201, result.json)
+        written, other = result.json['wydania']
+        self.assertEqual([w['wydanie_id'] for w in result.json['warnings']], [original, original])
+        after = self.client.get(f'/api/card/{original}').json
+        for field in ('awers_id', 'rewers_id', 'wydanie_tag', 'wydanie_markdown'):
+            self.assertEqual(after[field], before[field])
+        self.assertEqual((self.images / f"{before['awers_id']}.jpg").read_bytes(),
+                         (self.images / '1.jpg').read_bytes())
+        card = self.client.get(f'/api/card/{written}').json
+        self.assertEqual(card['wzor_id'], before['wzor_id'])
+        self.assertNotEqual(card['awers_id'], before['awers_id'])
+        self.assertEqual(card['wydanie_markdown'], 'List do domu')
+        self.assertEqual(card['wydanie_tag'], 'kolor,text')
+        self.assertEqual(self.client.get(f'/api/card/{other}').json['wydanie_tag'], 'ramka,text')
+        self.assertEqual([r['wydanie_id'] for r in self.client.get('/api/search?tag=text').json],
+                         [written, other])
+
+    def test_transcriptions_page_and_summary_are_specific_to_edition(self):
+        page = self.client.get('/transkrybcja').get_data(as_text=True)
+        self.assertIn('href="/transkrybcja" aria-current="page">Transkrybcja', page)
+        self.assertIn("params.set('tag', 'text')", page)
+        self.assertNotIn('name="tag"', page)
+        self.assertIn('Dane wzoru', page)
+        self.assertNotIn('Dane szczegółowe', page)
+        self.assertNotIn('<td class="edition-details">', page)
+        self.assertIn('Dane szczegółowe', self.client.get('/').get_data(as_text=True))
+        self.assertIn('text', self.client.get('/api/filters').json['tagi'])
+        summary = 'List pielęgniarki do domu'
+        data = {**self.edit, 'wydanie_tag': 'kolor, Text ', 'wydanie_podsumowanie': summary}
+        self.assertEqual(self.client.put('/api/card/1', json=data).status_code, 403)
+        self.login('demo-admin')
+        self.assertIn('id="editSummary"', self.client.get('/view/1').get_data(as_text=True))
+        self.assertEqual(self.client.put('/api/card/1', json={**data, 'wydanie_podsumowanie': []}).status_code, 400)
+        self.assertEqual(self.client.put('/api/card/1', json=data).status_code, 200)
+        # Zapis pozostałych pól przez starszego klienta nie może wyczyścić podsumowania.
+        del data['wydanie_podsumowanie']
+        self.assertEqual(self.client.put('/api/card/1', json=data).status_code, 200)
+        self.assertIsNone(self.client.get('/api/card/2').json['wydanie_podsumowanie'])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE wydanie SET wydanie_tag='tekst,textile' WHERE wydanie_id=2")
+        public = server.app.test_client()
+        rows = public.get('/api/search?tag=text').json
+        self.assertEqual([row['wydanie_id'] for row in rows], [1])
+        self.assertEqual(rows[0]['wydanie_podsumowanie'], summary)
+        self.assertEqual(public.get('/api/search?tag=text&q=domu').json, rows)
+        self.assertEqual(public.get('/api/search?tag=text&rok=1965').json, [])
+        self.assertEqual(self.client.put('/api/card/1', json={**data, 'wydanie_podsumowanie': ' '}).status_code, 200)
+        self.assertIsNone(public.get('/api/card/1').json['wydanie_podsumowanie'])
+
+    def test_summary_upgrade_preserves_existing_markdown(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('ALTER TABLE wydanie RENAME COLUMN wydanie_podsumowanie TO legacy_column')
+            db.execute("UPDATE wydanie SET wydanie_tag='text', wydanie_markdown='List' WHERE wydanie_id=1")
+        self.assertEqual(self.client.get('/api/search?tag=text').json[0]['wydanie_id'], 1)
+        self.login('demo-admin')
+        data = {**self.edit, 'wydanie_tag': 'text', 'wydanie_podsumowanie': 'Do rodziny'}
+        self.assertEqual(self.client.put('/api/card/1', json=data).status_code, 200)
+        card = self.client.get('/api/card/1').json
+        self.assertEqual(card['wydanie_markdown'], 'List')
+        self.assertEqual(card['wydanie_podsumowanie'], 'Do rodziny')
 
     def test_invalid_markdown_import_does_not_save_partial_batch(self):
         self.login('demo-admin')

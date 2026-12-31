@@ -91,7 +91,7 @@ Usunięcie serii jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory b
 
 ### Wzory
 
-Po zalogowaniu na stronie „Wzory” czerwona ramka oznacza wydanie, dla którego istnieje inne wydanie z identycznym numerem, nakładem, pełnym oznaczeniem cenzury, numerem zamówienia i rokiem. Porównanie działa tak jak przy imporcie i obejmuje cały katalog. Pasujące wydania są widoczne również poza limitem pięciu kafelków. Link „Porównaj” otwiera drugie wydanie w nowej karcie.
+Po zalogowaniu na stronie „Wzory” czerwona ramka oznacza wydanie, dla którego istnieje inne wydanie z identycznym numerem, nakładem, pełnym oznaczeniem cenzury, numerem zamówienia i rokiem. Porównanie obejmuje cały katalog, także egzemplarze z korespondencją. Przed usunięciem sprawdź rewersy i opisy. Pasujące wydania są widoczne również poza limitem pięciu kafelków. Link „Porównaj” otwiera drugie wydanie w nowej karcie.
 
 Administrator może wybrać „Usuń duplikat”. Po potwierdzeniu serwer ponownie porównuje wskazaną parę w transakcji. Usuwa tylko wybrane wydanie. Wzór, pliki skanów i drugie wydanie pozostają bez zmian.
 
@@ -101,9 +101,17 @@ Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, t
 
 Lista pozwala filtrować po roku, numerze cenzury i pełnej nazwie tagu. Wielkość liter w tagu nie ma znaczenia. Aby dodać tag do wyszukiwarki i formularza edycji, dopisz go do listy `AVAILABLE_TAGS` w pliku `server.py` i uruchom aplikację ponownie.
 
+### Transkrybcja
+
+Publiczna lista „Transkrybcja” (`/transkrybcja`) obejmuje wyłącznie wydania z tagiem `text`. Wyszukiwanie uwzględnia podsumowanie, opis i numer wzoru. Reset filtrów zachowuje ograniczenie do tego tagu.
+
+Administrator wpisuje podsumowanie, np. „List pielęgniarki do domu”, w edycji pocztówki nad edytorem Markdown. Tekst dotyczy tylko danego wydania i pojawia się pod nazwiskiem fotografa w kolumnie „Dane wzoru”. Aby włączyć do listy starszy egzemplarz, zaznacz tag `text` w edycji i zapisz zmiany.
+
+W starszej bazie aplikacja doda kolumnę `wydanie.wydanie_podsumowanie TEXT` przy pierwszym imporcie lub zapisie opisu bądź podsumowania. Można ją też dodać wcześniej skryptem `sql/05_wydanie_podsumowanie.sql`, jeśli jeszcze nie istnieje.
+
 ### Opis wydania w Markdown
 
-Na stronie „Pocztówki” lub „Wzory” administrator może przeciągnąć plik `.md` razem z parą skanów. Przykład dla serii o ID `STENG` przy ustawionej domyślnej miejscowości
+Na stronach „Pocztówki”, „Wzory” i „Transkrybcja” administrator może przeciągnąć plik `.md` razem z parą skanów. Przykład dla serii o ID `STENG` przy ustawionej domyślnej miejscowości
 
 ```text
 st1001.md
@@ -115,7 +123,7 @@ Opis z `st1001.md` trafi do `wydanie.wydanie_markdown` wydania `STENG-87414-gM1`
 
 - Plik Markdown jest opcjonalny. Nazwa bez `.md` musi odpowiadać całemu prefiksowi awersu lub rewersu, włącznie z zerami wiodącymi. Wielkość liter nie ma znaczenia. W tym przykładzie można użyć też nazwy `st1002.md`.
 - Na parę przypada najwyżej jeden opis (UTF-8, również z BOM, do 1 MiB). Brak pasującego skanu lub dwa opisy tej samej pary powodują błąd. Serwer wycofuje całą paczkę przy błędzie importu.
-- W API przekaż plik jako kolejne pole `files`. Skrypt `local_import.py` dołącza pasujący plik z katalogu skanów. Ponowny import duplikatu zachowuje dotychczasowy opis.
+- W API przekaż plik jako kolejne pole `files`. Skrypt `local_import.py` dołącza pasujący plik z katalogu skanów. Skrypt pomija pary z zapisanym już ID w lokalnym pliku JSON. Dla kolejnego egzemplarza użyj nowych numerów skanów.
 - Opis jest publiczny i widoczny pod skanami i danymi wydania. W trybie „Edytuj” administrator może wpisać lub wkleić Markdown, skorzystać z przycisków formatowania i podglądu, a następnie zapisać zmiany. Wyczyszczenie pola usuwa opis wyłącznie z tego wydania. Surowy HTML jest wyświetlany jako tekst, obrazy z Markdown nie są pobierane.
 
 Przed uruchomieniem zaktualizuj zależności przez `.venv/bin/pip install -r requirements.txt`. W starszej bazie aplikacja doda brakującą kolumnę `wydanie_markdown TEXT` w transakcji przy pierwszym imporcie lub zapisie tego pola. Skrypt `sql/04_wydanie_markdown.sql` pozwala dodać tę kolumnę ręcznie przed wdrożeniem, jeśli jeszcze jej nie ma.
@@ -134,7 +142,9 @@ curl --fail-with-body \
 
 Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w nazwie i łączy kolejne dwa jako awers i rewers. Dostosuj ID serii do importu, znak cenzury, miejscowość i podpis autora do wpisów w bazie.
 
-Serwer pomija duplikaty, także w tej samej paczce. Porównuje łącznie numer wydania, nakład, pełne oznaczenie cenzury, numer zamówienia i rok wydania. Pusty nakład lub rok traktuje jak 0. Opis wzoru, autor, miejscowość i tagi nie wpływają na porównanie. Serwer nie zapisuje skanów duplikatu ani nie zmienia istniejącego wydania.
+Jeśli para skanów ma **niepusty tekst Markdown**, serwer zapisuje osobny egzemplarz z własnymi skanami i dodaje tag `#text` (w bazie `text`). Dotyczy to także ponownego przesłania identycznej treści. Poprzedni egzemplarz pozostaje bez zmian.
+
+Bez tekstu Markdown serwer pomija duplikaty, także w tej samej paczce. Sam tag `#text` lub plik zawierający tylko białe znaki nie wyłącza sprawdzania duplikatów. Serwer porównuje łącznie numer wydania, nakład, pełne oznaczenie cenzury, numer zamówienia i rok wydania. Pusty nakład lub rok traktuje jak 0. Opis wzoru, autor, miejscowość i tagi nie wpływają na porównanie. Serwer nie zapisuje skanów duplikatu ani nie zmienia istniejącego wydania.
 
 Jeśli dodano przynajmniej jedno wydanie, odpowiedź ma status HTTP 201. Jeśli wszystkie pary były duplikatami, serwer zwraca HTTP 200 i pustą listę `wydania`. Pole `wydania` zawiera wyłącznie ID nowych wydań, a `warnings` zawiera ostrzeżenia dla pominiętych par. Dla każdej takiej pary `wydanie_id` wskazuje istniejący rekord. Przykład odpowiedzi dla paczki z jednym nowym wydaniem i jednym duplikatem:
 
