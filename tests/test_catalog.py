@@ -84,6 +84,72 @@ class CatalogTest(unittest.TestCase):
             'files': [(io.BytesIO((self.images / '1.jpg').read_bytes()), name) for name in names],
         })
 
+    def test_patterns_mark_duplicates_across_filters_and_beyond_five_only_when_logged_in(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("""UPDATE wydanie SET wydanie_numer='1-1', wydanie_cenzura='A-43-X'
+                          WHERE wydanie_id IN (1, 10, 11)""")
+            db.execute("""UPDATE wydanie SET wydanie_naklad=0, wydanie_zamowienie='', wydanie_tag='kolor'
+                          WHERE wydanie_id=10""")
+        url = '/api/search?group=wzor&autor_id=1'
+        public = self.client.get(url).get_json()[0]
+        self.assertEqual(len(public['wydania']), 5)
+        self.assertNotIn('duplicate_id', public['wydania'][0])
+        self.assertNotIn('duplicateTile', self.client.get('/wzory').get_data(as_text=True))
+        self.login('other')
+        pattern = self.client.get(url).get_json()[0]
+        self.assertEqual(pattern['liczba_wydan'], 10)
+        matches = [e for e in pattern['wydania'] if 'duplicate_id' in e]
+        self.assertEqual([e['wydanie_id'] for e in matches], [1, 10])
+        self.assertEqual(matches[0]['wydanie_cenzura'], 'A-43-X')
+        other = self.client.get('/api/search?group=wzor&miasto_id=2').get_json()[0]
+        self.assertEqual(other['wydania'][0]['duplicate_id'], 1)
+        html = self.client.get('/wzory').get_data(as_text=True)
+        self.assertIn('duplicateTile', html)
+        self.assertNotIn('Usuń duplikat', html)
+
+    def test_delete_duplicate_requires_admin_and_preserves_peer_pattern_and_scans(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE wydanie SET wydanie_numer='D1' WHERE wydanie_id=2")
+        path = '/api/card/1/duplicate'
+        self.assertEqual(self.client.delete(path, json={'keep_id': 2}).status_code, 403)
+        self.login('other')
+        self.assertEqual(self.client.delete(path, json={'keep_id': 2}).status_code, 403)
+        self.login('demo-admin')
+        self.assertIn('Usuń duplikat', self.client.get('/wzory').get_data(as_text=True))
+        for invalid in [None, 1, '2', True, 2**63]:
+            self.assertEqual(self.client.delete(path, json={'keep_id': invalid}).status_code, 400)
+        for peer in [3, 500]:
+            self.assertEqual(self.client.delete(path, json={'keep_id': peer}).status_code, 409)
+        image = (self.images / '1.jpg').read_bytes()
+        self.assertEqual(self.client.delete(path, json={'keep_id': 2}).status_code, 200)
+        self.assertEqual(self.client.delete('/api/card/2/duplicate', json={'keep_id': 1}).status_code, 409)
+        self.assertEqual(self.client.get('/api/card/1').status_code, 404)
+        self.assertEqual(self.client.get('/api/card/2').get_json()['wzor_id'], 1)
+        self.assertEqual((self.images / '1.jpg').read_bytes(), image)
+        pattern = self.client.get('/api/search?group=wzor&wzor_id=1').get_json()[0]
+        self.assertEqual(pattern['liczba_wydan'], 9)
+        self.assertNotIn('duplicate_id', pattern['wydania'][0])
+
+    def test_duplicate_check_revalidates_all_five_fields_after_edit(self):
+        self.login('demo-admin')
+        original = dict(wydanie_numer='1-2', wydanie_naklad=500, wydanie_cenzura='A-43-X',
+                        wydanie_zamowienie='Z1', wydanie_rok=1971)
+        changed = dict(wydanie_numer='1-2-I', wydanie_naklad=501, wydanie_cenzura='A-43-Y',
+                       wydanie_zamowienie='Z2', wydanie_rok=1972)
+        url = '/api/search?group=wzor&wzor_id=1'
+        for field, value in changed.items():
+            with self.subTest(field=field):
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute("""UPDATE wydanie SET wydanie_numer=:wydanie_numer, wydanie_naklad=:wydanie_naklad,
+                                  wydanie_cenzura=:wydanie_cenzura, wydanie_zamowienie=:wydanie_zamowienie,
+                                  wydanie_rok=:wydanie_rok, cenzura_id=1 WHERE wydanie_id IN (1, 2)""", original)
+                result = self.client.get(url).get_json()[0]
+                self.assertEqual([e['duplicate_id'] for e in result['wydania'] if 'duplicate_id' in e], [2, 1])
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute(f'UPDATE wydanie SET {field} = ? WHERE wydanie_id = 1', (value,))
+                self.assertEqual(self.client.delete('/api/card/2/duplicate', json={'keep_id': 1}).status_code, 409)
+                self.assertNotIn('duplicate_id', self.client.get(url).get_data(as_text=True))
+
     def test_crop_scan(self):
         path = '/api/card/1/scan/1/crop'
         data = dict(width=240, height=144, left=20, top=10, right=180, bottom=90)
@@ -523,8 +589,8 @@ class CatalogTest(unittest.TestCase):
     def test_town_counts_and_delete_guard(self):
         self.login('demo-admin')
         page = self.client.get('/towns').get_data(as_text=True)
-        self.assertIn('Lublin</a> (10)', page)
-        self.assertIn('Kraków</a> (2)', page)
+        self.assertIn('href="/wzory?miasto_id=1">Lublin</a> (1)', page)
+        self.assertIn('Kraków</a> (1)', page)
         self.assertNotIn('data-delete="/api/towns/1"', page)
         self.assertEqual(self.client.delete('/api/towns/1').status_code, 409)
         self.assertEqual(len(self.client.get('/api/search?miasto_id=1').get_json()), 10)
@@ -567,7 +633,7 @@ class CatalogTest(unittest.TestCase):
         page = self.client.get('/towns', query_string={'q': ' łÓDŹ '}).get_data(as_text=True)
         self.assertIn('Łódź', page)
         self.assertNotIn('Kraków', page)
-        self.assertIn('/?miasto_id=1', page)
+        self.assertIn('/wzory?miasto_id=1', page)
         self.assertIn('Nie znaleziono miejscowości.', self.client.get('/towns?q=brak').get_data(as_text=True))
         name = '<script>alert(1)</script>'
         self.assertEqual(self.client.put('/api/towns/1', json={'miasto_nazwa': name}).status_code, 200)
@@ -597,7 +663,7 @@ class CatalogTest(unittest.TestCase):
         page = self.client.get('/photographers').get_data(as_text=True)
         self.assertIn('Jan Test</a> (0)', page)
         self.assertIn('data-delete="/api/photographers/3"', page)
-        self.assertIn('Jan Kowalski</a> (10)', page)
+        self.assertIn('href="/wzory?autor_id=1">Jan Kowalski</a> (1)', page)
         self.assertNotIn('data-delete="/api/photographers/1"', page)
         self.assertEqual(self.client.delete(path).status_code, 200)
         self.assertEqual(self.client.delete(path).status_code, 404)
@@ -629,7 +695,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(created.status_code, 201)
         author_id = created.get_json()['autor_id']
         html = self.client.get('/photographers?q=M.+Nowak').get_data(as_text=True)
-        self.assertIn(f'/?autor_id={author_id}">Maria Nowak</a> (0)', html)
+        self.assertIn(f'/wzory?autor_id={author_id}">Maria Nowak</a> (0)', html)
         self.assertIn({'autor_id': author_id, 'autor_nazwa': 'Maria Nowak'},
                       self.client.get('/api/filters').get_json()['autorzy'])
 
@@ -770,7 +836,7 @@ class CatalogTest(unittest.TestCase):
         self.assertIn('Jan Fotograf', page)
         self.assertNotIn('Anna Nowak', page)
         self.assertIn('https://example.org/biogram', page)
-        self.assertIn('/?autor_id=1', page)
+        self.assertIn('/wzory?autor_id=1', page)
         for path in ('/', '/view/1'):
             self.assertIn(b'href="/photographers"', self.client.get(path).data)
 

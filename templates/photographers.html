@@ -10,6 +10,7 @@
 {% include 'session_header.html' %}
 <main>
     <h1>Autorzy fotografii na pocztówkach.</h1>
+    <p>Wybierz fotografa, aby zobaczyć jego wzory pocztówek. W nawiasie podano liczbę wzorów.</p>
     {% if user.is_admin %}<p><a href="{{ url_for('edit_photographer', author_id=none) }}">Dodaj fotografa</a></p>{% endif %}
     <form method="get" class="search">
         <label for="q">Nazwisko lub podpis</label>
@@ -26,14 +27,14 @@
             <tbody>
             {% for author in authors %}
                 <tr>
-                    <td><a href="{{ url_for('index', autor_id=author.autor_id) }}">{{ author.autor_nazwa or 'Nieznany' }}</a> ({{ author.autor_count}})</td>
+                    <td><a href="{{ url_for('patterns', autor_id=author.autor_id) }}">{{ author.autor_nazwa or 'Nieznany' }}</a> ({{ author.pattern_count }})</td>
                     <td>{{ author.aliases or '—' }}</td>
                     <td>{{ author.autor_lata or '—' }}</td>
                     <td>{% if author.autor_url and author.autor_url.lower().startswith(('https://', 'http://')) %}<a href="{{ author.autor_url }}" target="_blank" rel="noopener noreferrer">Biogram<span class="sr-only">: {{ author.autor_nazwa }} (nowa karta)</span></a>{% else %}—{% endif %}</td>
                     {% if user.is_admin %}
                     <td>
                         <a href="{{ url_for('edit_photographer', author_id=author.autor_id, q=query or none) }}">Edytuj<span class="sr-only">: {{ author.autor_nazwa }}</span></a>
-                        {% if author.autor_count == 0 %}
+                        {% if author.pattern_count == 0 %}
                         <button type="button" data-delete="{{ url_for('delete_photographer', author_id=author.autor_id) }}"
                                 data-name="{{ author.autor_nazwa }}">Usuń<span class="sr-only"> {{ author.autor_nazwa }}</span></button>
                         {% endif %}
