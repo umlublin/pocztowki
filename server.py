@@ -429,32 +429,84 @@ def api_search():
     sql += " LIMIT 10 OFFSET ?"
     rows = dict_list_from_rows(cursor.execute(sql, [*params, offset]))
     if patterns and rows:
-        add_editions(conn, rows)
+        add_editions(conn, rows, check_duplicates=bool(get_user_data()))
     return jsonify(rows)
 
 
-def add_editions(conn, patterns):
+# Ten sam klucz służy do importu, oznaczania i usuwania duplikatów.
+EDITION_KEY_SQL = """
+    wydanie_numer, COALESCE(NULLIF(wydanie_naklad, ''), 0),
+    NULLIF(wydanie_cenzura, ''), NULLIF(wydanie_zamowienie, ''),
+    CAST(COALESCE(NULLIF(wydanie_rok, ''), 0) AS TEXT)
+"""
+
+
+def add_editions(conn, patterns, check_duplicates):
     # Filtry wybierają wzory. Na kafelkach pokazujemy wszystkie ich wydania do limitu.
     by_id = {pattern['wzor_id']: pattern for pattern in patterns}
     for pattern in patterns:
         pattern['wydania'] = []
     placeholders = ','.join('?' for _ in by_id)
+    source = 'SELECT *, NULL AS duplicate_id FROM wydanie'
+    params = list(by_id)
+    if check_duplicates:
+        # Porównaj także z wydaniami spoza strony i spoza aktywnych filtrów.
+        source = f"""
+            SELECT *, COALESCE(NULLIF(MIN(wydanie_id) OVER copies, wydanie_id),
+                               NULLIF(MAX(wydanie_id) OVER copies, wydanie_id)) AS duplicate_id
+            FROM wydanie WHERE wydanie_numer IN (
+                SELECT wydanie_numer FROM wydanie WHERE wzor_id IN ({placeholders})
+            )
+            WINDOW copies AS (PARTITION BY {EDITION_KEY_SQL})
+        """
+        params.extend(by_id)
     editions = conn.execute(f"""
         SELECT * FROM (
             SELECT w.wzor_id, w.wydanie_id, w.wydanie_numer, w.wydanie_rok,
                    w.wydanie_naklad, w.wydanie_zamowienie, w.wydanie_tag, c.cenzura_numer,
+                   w.wydanie_cenzura, w.duplicate_id,
                    COUNT(*) OVER (PARTITION BY w.wzor_id) AS total,
                    ROW_NUMBER() OVER (PARTITION BY w.wzor_id ORDER BY w.wydanie_rok, w.wydanie_id) AS position
-            FROM wydanie w LEFT JOIN cenzura c ON c.cenzura_id = w.cenzura_id
+            FROM ({source}) w LEFT JOIN cenzura c ON c.cenzura_id = w.cenzura_id
             WHERE w.wzor_id IN ({placeholders})
-        ) WHERE position <= 5 ORDER BY wzor_id, position
-    """, list(by_id))
+        ) WHERE position <= 5 OR duplicate_id IS NOT NULL ORDER BY wzor_id, position
+    """, params)
     for row in editions:
         edition = dict(row)
         pattern = by_id[edition.pop('wzor_id')]
         pattern['liczba_wydan'] = edition.pop('total')
         edition.pop('position')
+        if edition['duplicate_id'] is None:
+            edition.pop('duplicate_id')
+            edition.pop('wydanie_cenzura')
         pattern['wydania'].append(edition)
+
+
+@app.route('/api/card/<int:wydanie_id>/duplicate', methods=['DELETE'])
+def delete_duplicate_edition(wydanie_id):
+    if not get_user_data().get('is_admin'):
+        return jsonify(error='Wymagane są uprawnienia administratora.'), 403
+    data = request.get_json(silent=True)
+    keep_id = data.get('keep_id') if isinstance(data, dict) else None
+    if (type(keep_id) is not int or not 0 < keep_id <= SQLITE_MAX_INTEGER
+            or wydanie_id == keep_id or wydanie_id > SQLITE_MAX_INTEGER):
+        return jsonify(error='Wskaż inne wydanie do zachowania.'), 400
+    try:
+        conn = get_db()
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            # Sprawdź ponownie dokładnie tę parę, którą porównywał użytkownik.
+            pair = conn.execute(f"""
+                SELECT 1 FROM wydanie WHERE wydanie_id IN (?, ?)
+                GROUP BY {EDITION_KEY_SQL} HAVING COUNT(*) = 2
+            """, (wydanie_id, keep_id)).fetchone()
+            if not pair:
+                return jsonify(error='Wydania już się nie zgadzają lub jedno z nich usunięto. Odśwież listę.'), 409
+            conn.execute('DELETE FROM wydanie WHERE wydanie_id = ?', (wydanie_id,))
+        return jsonify(deleted_id=wydanie_id, keep_id=keep_id)
+    except sqlite3.Error:
+        app.logger.exception('Nie udało się usunąć duplikatu %s', wydanie_id)
+        return jsonify(error='Nie udało się usunąć duplikatu.'), 500
 
 
 @app.route('/api/card/<int:wydanie_id>')
@@ -662,7 +714,7 @@ def save_publisher():
 def towns():
     query = request.args.get('q', '').strip()
     rows = get_db().execute("""
-        SELECT m.*, COUNT(w.wydanie_id) AS card_count
+        SELECT m.*, COUNT(DISTINCT w.wzor_id) AS pattern_count
         FROM miasta m
         LEFT JOIN wzory z ON z.miasto_id = m.miasto_id
         LEFT JOIN wydanie w ON w.wzor_id = z.wzor_id
@@ -925,7 +977,7 @@ def photographers():
     signature = author_signature_column(conn)
     rows = conn.execute(
         f'SELECT autorzy.autor_id, autor_nazwa, {signature} AS aliases, autor_lata, autor_url, '
-        'COUNT(wydanie.wydanie_id) AS autor_count FROM autorzy '
+        'COUNT(DISTINCT wydanie.wzor_id) AS pattern_count FROM autorzy '
         'LEFT JOIN wzory ON wzory.autor_id = autorzy.autor_id '
         'LEFT JOIN wydanie ON wydanie.wzor_id = wzory.wzor_id '
         'GROUP BY autorzy.autor_id '
@@ -1223,13 +1275,11 @@ def valid_import_token(header):
 
 def find_duplicate_edition(conn, metadata):
     # Pełne oznaczenie cenzury może zawierać więcej członów niż numer słownikowy.
-    return conn.execute("""
+    return conn.execute(f"""
         SELECT wydanie_id FROM wydanie
-        WHERE wydanie_numer = :wydanie_numer
-          AND COALESCE(NULLIF(wydanie_naklad, ''), 0) = :wydanie_naklad
-          AND NULLIF(wydanie_cenzura, '') IS :wydanie_cenzura
-          AND NULLIF(wydanie_zamowienie, '') IS :wydanie_zamowienie
-          AND CAST(COALESCE(NULLIF(wydanie_rok, ''), 0) AS TEXT) = CAST(:wydanie_rok AS TEXT)
+        WHERE ({EDITION_KEY_SQL}) IS (
+            :wydanie_numer, :wydanie_naklad, :wydanie_cenzura, :wydanie_zamowienie, CAST(:wydanie_rok AS TEXT)
+        )
         ORDER BY wydanie_id LIMIT 1
     """, metadata).fetchone()
 

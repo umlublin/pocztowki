@@ -11,7 +11,7 @@
 {% include 'session_header.html' %}
 <main>
     <h1>Miejscowości</h1>
-    <p>Wybierz miejscowość, aby zobaczyć przedstawiające ją pocztówki.</p>
+    <p>Wybierz miejscowość, aby zobaczyć jej wzory pocztówek. W nawiasie podano liczbę wzorów.</p>
     {% if user.is_admin %}<p><a href="{{ url_for('edit_town', town_id=none) }}">Dodaj miejscowość</a></p>{% endif %}
     <form method="get" class="search">
         <label for="q">Nazwa lub nazwa alternatywna</label>
@@ -28,10 +28,10 @@
             <tbody>
             {% for town in towns %}
                 <tr>
-                    <td><a href="{{ url_for('index', miasto_id=town.miasto_id) }}">{{ town.miasto_nazwa or 'Nieznana' }}</a> ({{ town.card_count }})</td>
+                    <td><a href="{{ url_for('patterns', miasto_id=town.miasto_id) }}">{{ town.miasto_nazwa or 'Nieznana' }}</a> ({{ town.pattern_count }})</td>
                     <td>{{ town.aliases or '—' }}</td>
                     {% if user.is_admin %}<td><a href="{{ url_for('edit_town', town_id=town.miasto_id) }}">Edytuj<span class="sr-only">: {{ town.miasto_nazwa }}</span></a>
-                        {% if town.card_count == 0 %}
+                        {% if town.pattern_count == 0 %}
                         <button type="button" data-delete="{{ url_for('delete_town', town_id=town.miasto_id) }}"
                                 data-name="{{ town.miasto_nazwa }}">Usuń<span class="sr-only"> {{ town.miasto_nazwa }}</span></button>
                         {% endif %}

@@ -55,14 +55,14 @@ Testy tworzą osobny katalog tymczasowy i obejmują stronicowanie, filtry, sąsi
 ### Fotografowie
 
 Odnośnik „Fotografowie” w nawigacji prowadzi do publicznej listy `/photographers`,
-z wyszukiwaniem po nazwisku lub aliasie. Nazwisko prowadzi do pocztówek fotografa.
+z wyszukiwaniem po nazwisku lub aliasie. Nazwisko prowadzi do listy „Wzory” z filtrem fotografa.
 Administrator może edytować imię i nazwisko (`autor_nazwa`), nazwę widoczną na
 pocztówce (`alias`), daty urodzenia i śmierci (`autor_lata`, tekst pozwalający także
 na daty niepełne) oraz internetowy link do biogramu (`autor_url`, HTTP/HTTPS).
 Pola poza imieniem i nazwiskiem są opcjonalne. Zmiana dotyczy istniejącego rekordu
 w tabeli `autorzy`, więc zachowuje powiązania z pocztówkami. Po zapisie formularz
 wraca do listy z poprzednim wyszukiwaniem. Licznik przy nazwisku pokazuje liczbę
-wydań. Administrator może usunąć fotografa tylko przy zerowym liczniku.
+różnych wzorów z przynajmniej jednym wydaniem. Administrator może usunąć fotografa tylko przy zerowym liczniku.
 Wzory bez wydań pozostają wtedy w bazie bez przypisanego autora.
 
 Nowe dane demonstracyjne zawierają już kolumnę `alias`. Dla istniejącej bazy
@@ -77,7 +77,7 @@ Można ją bezpiecznie powtórzyć. Wykonaj ją przed wejściem na nową listę 
 
 ### Miejscowości
 
-Lista `/towns` pokazuje liczbę wydań przy każdej miejscowości. Kliknięcie nazwy otwiera jej pocztówki. Wyszukiwarka obejmuje nazwę główną i alternatywne nazwy z pola `miasta.aliases`, bez rozróżniania wielkości liter.
+Lista `/towns` pokazuje liczbę różnych wzorów z przynajmniej jednym wydaniem przy każdej miejscowości. Kliknięcie nazwy otwiera listę „Wzory” z filtrem miejscowości. Wyszukiwarka obejmuje nazwę główną i alternatywne nazwy z pola `miasta.aliases`, bez rozróżniania wielkości liter.
 
 Administrator może dodać miejscowość, zmienić jej nazwę i wpisać dawne nazwy, warianty pisowni lub skróty oddzielone przecinkami. Jeśli kolumny `aliases` brakuje, aplikacja doda ją przy pierwszym zapisie tego pola. Usunięcie jest możliwe tylko przy zerowej liczbie pocztówek. Wzory bez wydań pozostają w bazie bez przypisanej miejscowości.
 
@@ -88,6 +88,12 @@ Na stronie „Serie” (`/publishers`) można wyszukać serię po ID do importu,
 Administrator może dodać serię, zmienić jej dane i opcjonalnie podać rok początkowy i końcowy w osobnych polach. ID do importu (`wydawca_id`) jest tekstem wykorzystywanym podczas importu i filtrowania. Zmiana ID aktualizuje powiązane wzory. Numer serii (`wydawca_key`) zachowuje pisownię z pocztówki. Na przykład przy ID `007`, numerze serii `P. 07` i wzorze `12` import używa `007-12`, a katalog pokazuje `P. 07-12`.
 
 Usunięcie serii jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory bez wydań pozostają w bazie bez przypisanej serii. Jeśli w tabeli `wydawcy` brakuje kolumn dat skrajnych, aplikacja doda je przy pierwszym zapisie formularza.
+
+### Wzory
+
+Po zalogowaniu na stronie „Wzory” czerwona ramka oznacza wydanie, dla którego istnieje inne wydanie z identycznym numerem, nakładem, pełnym oznaczeniem cenzury, numerem zamówienia i rokiem. Porównanie działa tak jak przy imporcie i obejmuje cały katalog. Pasujące wydania są widoczne również poza limitem pięciu kafelków. Link „Porównaj” otwiera drugie wydanie w nowej karcie.
+
+Administrator może wybrać „Usuń duplikat”. Po potwierdzeniu serwer ponownie porównuje wskazaną parę w transakcji. Usuwa tylko wybrane wydanie. Wzór, pliki skanów i drugie wydanie pozostają bez zmian.
 
 ### Pocztówki
 

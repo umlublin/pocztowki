@@ -144,7 +144,21 @@
             line-height: 1.5;
             overflow-wrap: anywhere;
         }
-        .edition:hover, .edition:focus-visible { border-color: var(--accent-color); }
+        .edition:hover, .edition:focus-within { border-color: var(--accent-color); }
+        .edition.duplicate {
+            border: 2px solid #bc3035;
+            background: #fff8f8;
+            padding: 7px;
+        }
+        .duplicate-info { margin-top: 8px; color: #962329; font-weight: bold; }
+        .duplicate-info a { display: block; color: #246a99; font-weight: normal; }
+        .duplicate-info button {
+            width: 100%; margin-top: 6px; padding: 6px 3px;
+            color: #962329; background: white; border: 1px solid #bc3035; font: inherit;
+        }
+        .duplicate-info button:hover { color: white; background: #962329; }
+        .duplicate-info button:disabled { opacity: .6; cursor: wait; }
+        .duplicate > a { display: flex; flex-direction: column; flex: 1; color: inherit; text-decoration: none; }
         .more-editions { display: inline-block; margin-top: 8px; }
         {% else %}
         .number-column { width: 155px; }
@@ -268,7 +282,7 @@
         for (const [label, value] of [
             ['rok', Number(item.wydanie_rok) ? item.wydanie_rok : unknown],
             ['nakład', Number(item.wydanie_naklad) === 0 ? unknown : item.wydanie_naklad],
-            ['cenzura', item.cenzura_numer],
+            ['cenzura', item.duplicate_id != null ? item.wydanie_cenzura : item.cenzura_numer],
             ['zam.', item.wydanie_zamowienie],
         ]) {
             const line = document.createElement('div');
@@ -288,18 +302,64 @@
     }
 
     {% if patterns %}
+    {% if user %}
+    function duplicateTile(link, item) {
+        const tile = document.createElement('div');
+        tile.className = 'edition duplicate';
+        const info = document.createElement('div');
+        info.className = 'duplicate-info';
+        info.textContent = `Możliwy duplikat #${item.wydanie_id}`;
+        const compare = document.createElement('a');
+        compare.href = `/view/${item.duplicate_id}`;
+        compare.textContent = `Porównaj z #${item.duplicate_id}`;
+        compare.target = '_blank';
+        compare.rel = 'noopener';
+        info.append(compare);
+        {% if user.is_admin %}
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = 'Usuń duplikat';
+        remove.onclick = async () => {
+            if (!confirm(`Usunąć wydanie ${item.wydanie_numer} (#${item.wydanie_id})? Wydanie #${item.duplicate_id} pozostanie w katalogu. Pliki skanów zostaną zachowane.`)) return;
+            remove.disabled = true;
+            try {
+                const response = await fetch(`/api/card/${item.wydanie_id}/duplicate`, {
+                    method: 'DELETE',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({keep_id: item.duplicate_id}),
+                });
+                if (!response.ok) throw new Error((await response.json()).error);
+                await startSearch(activeFilters);
+            } catch (error) {
+                alert(error.message || 'Nie udało się usunąć duplikatu.');
+                remove.disabled = false;
+            }
+        };
+        info.append(remove);
+        {% endif %}
+        tile.append(link, info);
+        return tile;
+    }
+    {% endif %}
+
     function renderEditions(cell, pattern) {
         const grid = document.createElement('div');
         grid.className = 'editions';
         for (const item of pattern.wydania) {
-            const tile = document.createElement('a');
-            tile.className = 'edition';
-            tile.href = `/view/${item.wydanie_id}`;
+            const link = document.createElement('a');
+            link.href = `/view/${item.wydanie_id}`;
             const number = document.createElement('strong');
             number.textContent = item.wydanie_numer || 'Brak numeru';
-            tile.append(number);
-            appendEditionDetails(tile, item);
-            grid.append(tile);
+            link.append(number);
+            appendEditionDetails(link, item);
+            {% if user %}
+            if (item.duplicate_id != null) {
+                grid.append(duplicateTile(link, item));
+                continue;
+            }
+            {% endif %}
+            link.className = 'edition';
+            grid.append(link);
         }
         cell.append(grid);
         const remaining = pattern.liczba_wydan - pattern.wydania.length;
