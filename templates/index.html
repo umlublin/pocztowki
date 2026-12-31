@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Repozytorium Pocztówek</title>
+    <title>{{ 'Wzory' if patterns else 'Repozytorium Pocztówek' }}</title>
     <style>
         /* (Te same style co wcześniej - skrócone dla czytelności) */
         :root {
@@ -109,14 +109,36 @@
             background: #e8f6f3;
             color: #1abc9c;
         }
+        {% if patterns %}
+        td:nth-child(3) { min-width: 150px; }
+        .editions {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+            gap: 6px;
+            min-width: 275px;
+        }
+        .edition {
+            background: #f4f7f9;
+            border: 1px solid #dce5eb;
+            border-radius: 6px;
+            padding: 8px;
+            color: var(--primary-color);
+            text-decoration: none;
+            font-size: .82rem;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+        }
+        .edition:hover, .edition:focus-visible { border-color: var(--accent-color); }
+        .more-editions { display: inline-block; margin-top: 8px; }
+        {% endif %}
     </style>
 </head>
 <body>
 {% include 'session_header.html' %}
 <div class="container">
     <header>
-        <h1 style="text-align:center; color:#2c3e50;">Repozytorium Pocztówek</h1>
-        <form id="searchForm" action="/" method="get" class="search-box">
+        <h1 style="text-align:center; color:#2c3e50;">{{ 'Wzory' if patterns else 'Repozytorium Pocztówek' }}</h1>
+        <form id="searchForm" action="{{ request.path }}" method="get" class="search-box">
             <input type="text" name="q" placeholder="Szukaj...">
             <select id="wydawca_id" name="wydawca_id" aria-label="Seria">
                 <option value="">-- Dowolna seria --</option>
@@ -128,6 +150,7 @@
                 <option value="0">-- Dowolny fotograf --</option>
             </select>
             <input type="hidden" name="wzor_numer">
+            <input type="hidden" name="wzor_id">
             <input type="number" name="rok" min="0" step="1" placeholder="Rok wydania" aria-label="Rok wydania">
             <select id="tag" name="tag" aria-label="Tag">
                 <option value="">-- Dowolny tag --</option>
@@ -156,7 +179,7 @@
                     <th style="width: 60px;">Wzór</th>
                     <th style="width: 140px;">Awers</th>
                     <th>Dane pocztówki</th>
-                    <th></th>
+                    <th>{% if patterns %}Wydania{% endif %}</th>
                 </tr>
                 </thead>
                 <tbody id="resultsBody">
@@ -208,11 +231,48 @@
         }
     }
 
+    {% if patterns %}
+    function renderEditions(cell, pattern) {
+        const grid = document.createElement('div');
+        grid.className = 'editions';
+        for (const item of pattern.wydania) {
+            const tile = document.createElement('a');
+            tile.className = 'edition';
+            tile.href = `/view/${item.wydanie_id}`;
+            const number = document.createElement('strong');
+            number.textContent = item.wydanie_numer || 'Brak numeru';
+            tile.append(number);
+            for (const [label, value] of [
+                ['rok', Number(item.wydanie_rok) ? item.wydanie_rok : '—'],
+                ['nakład', item.wydanie_naklad],
+                ['cenzura', item.cenzura_numer],
+                ['zamówienie', item.wydanie_zamowienie],
+            ]) {
+                const line = document.createElement('div');
+                line.textContent = `${label}: ${value ?? '—'}`;
+                tile.append(line);
+            }
+            grid.append(tile);
+        }
+        cell.append(grid);
+        const remaining = pattern.liczba_wydan - pattern.wydania.length;
+        if (remaining > 0) {
+            const more = document.createElement('a');
+            more.className = 'more-editions';
+            more.href = `/?wzor_id=${pattern.wzor_id}`;
+            more.textContent = `Więcej (+${remaining})`;
+            cell.append(more);
+        }
+    }
+    {% endif %}
+
     function renderCard(p) {
         const tr = document.createElement('tr');
+        {% if not patterns %}
         tr.className = 'clickable-row';
         tr.onclick = () => window.location = `/view/${encodeURIComponent(p.wydanie_id)}`;
 
+        {% endif %}
         tr.innerHTML = `
             <td></td>
             <td></td>
@@ -222,9 +282,11 @@
                 <div style="font-size:0.8em;"></div>
             </td>
             <td>
+                {% if not patterns %}
                 <strong></strong><br>
                 <div style="font-size:0.85em; color:#7f8c8d;"></div>
                 <div style="font-size:0.85em; color:#7f8c8d;"></div>
+                {% endif %}
             </td>
         `;
         const [number, preview, details, edition] = tr.cells;
@@ -247,10 +309,14 @@
         city.textContent = p.miasto_nazwa || 'Nieznane miasto';
         description.textContent = p.wzor_opis || 'Brak opisu';
         author.textContent = `fot: ${p.autor_nazwa || 'nieznany'}`;
+        {% if patterns %}
+        renderEditions(edition, p);
+        {% else %}
         edition.querySelector('strong').textContent = p.wydanie_numer;
         const [year, circulation] = edition.querySelectorAll('div');
         year.textContent = `rok: ${p.wydanie_rok && p.wydanie_rok !== '0' ? p.wydanie_rok : 'nieznany'}`;
         circulation.textContent = `nakład: ${p.wydanie_naklad || 'nieznany'}`;
+        {% endif %}
         tbody.appendChild(tr);
     }
 
@@ -259,6 +325,7 @@
         const controller = new AbortController();
         pendingRequest = controller;
         const params = new URLSearchParams(activeFilters);
+        {% if patterns %}params.set('group', 'wzor');{% endif %}
         params.set('offset', currentOffset);
         loading.style.display = 'block';
         moreButton.hidden = true;
@@ -299,7 +366,7 @@
         tbody.replaceChildren();
         if (updateHistory) {
             const query = filters.toString();
-            const url = query ? `/?${query}` : '/';
+            const url = location.pathname + (query ? `?${query}` : '');
             if (url !== location.pathname + location.search) history.pushState(null, '', url);
         }
         return loadCards();
@@ -310,7 +377,8 @@
     function restoreSearch() {
         const params = new URLSearchParams(location.search);
         form.reset();
-        for (const name of ['q', 'wydawca_id', 'autor_id', 'miasto_id', 'sort', 'wzor_numer', 'rok', 'tag', 'cenzura_id']) {
+        form.elements.wzor_id.value = "";
+        for (const name of ['q', 'wydawca_id', 'autor_id', 'miasto_id', 'sort', 'wzor_numer', 'wzor_id', 'rok', 'tag', 'cenzura_id']) {
             if (!params.has(name)) continue;
             const input = form.elements[name];
             let value = params.get(name);
@@ -354,6 +422,7 @@
     document.getElementById('resetBtn').addEventListener('click', async () => {
         await filtersReady;
         form.reset();
+        form.elements.wzor_id.value = "";
         startSearch(new URLSearchParams(), true);
     });
     moreButton.addEventListener('click', loadCards);

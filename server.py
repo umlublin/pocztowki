@@ -329,6 +329,8 @@ def create_dictionary_entry(kind):
 @app.route('/api/search')
 def api_search():
     """Zwraca listę pocztówek wg filtrów"""
+    patterns = request.args.get('group') == 'wzor'
+    pattern_id = request.args.get('wzor_id', type=int)
     query = request.args.get('q', '')
     rok_filter = request.args.get('rok', type=int)
     miasto_filter = request.args.get('miasto_id', type=int)
@@ -340,7 +342,7 @@ def api_search():
     sort_filter = request.args.get('sort', type=str, default='wydanie_rok')
     offset = request.args.get('offset', type=int, default=0)
     if any(value is not None and not 0 <= value <= SQLITE_MAX_INTEGER
-           for value in (rok_filter, miasto_filter, autor_filter, cenzura_id)):
+           for value in (rok_filter, miasto_filter, autor_filter, cenzura_id, pattern_id)):
         return jsonify({'error': 'Wartość filtra poza dozwolonym zakresem.'}), 400
     if not 0 <= offset <= SQLITE_MAX_INTEGER:
         return jsonify({'error': 'Przesunięcie wyników poza dozwolonym zakresem.'}), 400
@@ -348,16 +350,13 @@ def api_search():
     conn = get_db()
     cursor = conn.cursor()
 
-    sql = """
-          SELECT wyd.wydanie_id, \
-                 wyd.wydanie_numer, \
-                 wyd.wydanie_rok, \
-                 wyd.wydanie_naklad, \
-                 wyd.wydanie_tag, \
-                 wyd.wydanie_cenzura, \
-                 wyd.wydanie_zamowienie, \
-                 wyd.awers_id, \
-                 wyd.rewers_id, \
+    edition_fields = 'MAX(wyd.awers_id) AS awers_id' if patterns else """
+        wyd.wydanie_id, wyd.wydanie_numer, wyd.wydanie_rok, wyd.wydanie_naklad,
+        wyd.wydanie_tag, wyd.wydanie_cenzura, wyd.wydanie_zamowienie,
+        wyd.awers_id, wyd.rewers_id
+    """
+    sql = f"""
+          SELECT {edition_fields},
                  wz.wzor_id, \
                  wz.wzor_opis, \
                  wz.wydawca_id, \
@@ -394,6 +393,9 @@ def api_search():
     if wydawca_filter:
         sql += " AND wz.wydawca_id = ?"
         params.append(wydawca_filter)
+    if pattern_id is not None:
+        sql += " AND wz.wzor_id = ?"
+        params.append(pattern_id)
     if wzor_numer:
         sql += " AND wz.wzor_numer = ?"
         params.append(wzor_numer)
@@ -409,13 +411,39 @@ def api_search():
         params.append(tag)
 
     _, sort_column = SEARCH_SORT_FIELDS.get(sort_filter, SEARCH_SORT_FIELDS['wydanie_rok'])
-    sql += f" ORDER BY {sort_column}, wyd.wydanie_id LIMIT 10 OFFSET ?"
-    params.append(offset)
+    if patterns:
+        sql += f" AND wz.wzor_id IS NOT NULL GROUP BY wz.wzor_id ORDER BY MIN({sort_column}), wz.wzor_id"
+    else:
+        sql += f" ORDER BY {sort_column}, wyd.wydanie_id"
+    sql += " LIMIT 10 OFFSET ?"
+    rows = dict_list_from_rows(cursor.execute(sql, [*params, offset]))
+    if patterns and rows:
+        add_editions(conn, rows)
+    return jsonify(rows)
 
-    cursor.execute(sql, params)
-    rows = cursor.fetchall()
 
-    return jsonify(dict_list_from_rows(rows))
+def add_editions(conn, patterns):
+    # Filtry wybierają wzory. Na kafelkach pokazujemy wszystkie ich wydania do limitu.
+    by_id = {pattern['wzor_id']: pattern for pattern in patterns}
+    for pattern in patterns:
+        pattern['wydania'] = []
+    placeholders = ','.join('?' for _ in by_id)
+    editions = conn.execute(f"""
+        SELECT * FROM (
+            SELECT w.wzor_id, w.wydanie_id, w.wydanie_numer, w.wydanie_rok,
+                   w.wydanie_naklad, w.wydanie_zamowienie, c.cenzura_numer,
+                   COUNT(*) OVER (PARTITION BY w.wzor_id) AS total,
+                   ROW_NUMBER() OVER (PARTITION BY w.wzor_id ORDER BY w.wydanie_rok, w.wydanie_id) AS position
+            FROM wydanie w LEFT JOIN cenzura c ON c.cenzura_id = w.cenzura_id
+            WHERE w.wzor_id IN ({placeholders})
+        ) WHERE position <= 5 ORDER BY wzor_id, position
+    """, list(by_id))
+    for row in editions:
+        edition = dict(row)
+        pattern = by_id[edition.pop('wzor_id')]
+        pattern['liczba_wydan'] = edition.pop('total')
+        edition.pop('position')
+        pattern['wydania'].append(edition)
 
 
 @app.route('/api/card/<int:wydanie_id>')
@@ -1220,6 +1248,11 @@ def import_cards():
 
 
 # --- Widoki HTML ---
+
+
+@app.route('/wzory')
+def patterns():
+    return render_template('index.html', user=get_user_data(), patterns=True)
 
 
 @app.route('/')
