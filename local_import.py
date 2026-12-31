@@ -7,10 +7,10 @@ from parsers import parse_postcard_meta
 from dotenv import find_dotenv, load_dotenv
 from os import environ as env
 
-IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/61-Z Ruch-Wieleobrazów crop/'
-IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27-Z Ruch-Wieleobrazów crop/'
-IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch-z allegro/'
-# IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch Nowy skan crop/'
+# IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/61-Z Ruch-Wieleobrazów crop/'  #zaimportowane
+#IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27-Z Ruch-Wieleobrazów crop/' #zaimportowane
+# IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch-z allegro/'
+#IMPORT_PATH = 'D:/historia/pocztowki_skan/!nowe/27- Ruch Nowy skan crop/'
 
 SCAN_FILENAME = re.compile(r'(?P<prefix>.*?(?<![0-9])(?P<number>[0-9]{1,19}))\s+(?P<metadata>.+)\.jpg', re.IGNORECASE)
 ENV_FILE = find_dotenv()
