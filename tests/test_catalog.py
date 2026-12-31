@@ -45,6 +45,21 @@ class CatalogTest(unittest.TestCase):
         first = self.client.get('/api/search?group=wzor').get_json()[0]
         self.assertEqual(first['wydania'][0]['wydanie_tag'], 'panorama')
 
+    def test_patterns_default_to_number_and_exclude_year_sort(self):
+        options = self.client.get('/api/filters?group=wzor').get_json()['sort']
+        self.assertEqual(options[0]['field_id'], 'wzor_numer')
+        self.assertNotIn('wydanie_rok', [option['field_id'] for option in options])
+        self.assertEqual(self.client.get('/api/filters').get_json()['sort'][0]['field_id'], 'wydanie_rok')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wydanie SET wydanie_rok = 1950 WHERE wzor_id = 2')
+            db.execute('UPDATE wzory SET wzor_numer = 2 WHERE wzor_id = 1')
+        for suffix in ('', '&sort=wydanie_rok', '&sort=', '&sort=nieznany'):
+            rows = self.client.get('/api/search?group=wzor' + suffix).get_json()
+            self.assertEqual([row['wzor_numer'] for row in rows], [2, 13])
+        cities = self.client.get('/api/search?group=wzor&sort=miasto_nazwa').get_json()
+        self.assertEqual([row['wzor_numer'] for row in cities], [13, 2])
+        self.assertEqual(self.client.get('/api/search').get_json()[0]['wydanie_rok'], 1950)
+
     def test_patterns_group_before_pagination_and_keep_duplicate_edition_numbers(self):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE wydanie SET wydanie_numer = 'I', wydanie_rok = 1960 WHERE wydanie_id <= 2")

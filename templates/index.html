@@ -63,7 +63,7 @@
             width: 100%;
             border-collapse: collapse;
             min-width: 800px;
-            table-layout: fixed;
+            table-layout: {{ 'auto' if patterns else 'fixed' }};
         }
 
         th, td {
@@ -122,8 +122,10 @@
         .preview-column { width: 155px; }
         {% if patterns %}
         .number-column { width: 90px; }
-        .description-column { width: 23%; }
+        #resultsBody td:first-child { white-space: nowrap; }
+        .description-column { width: 23%; min-width: 180px; }
         .editions {
+            contain: inline-size;
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
             gap: 6px;
@@ -237,7 +239,7 @@
     let retryRequired = false;
 
     async function loadFilters() {
-        const response = await fetch('/api/filters');
+        const response = await fetch('/api/filters{% if patterns %}?group=wzor{% endif %}');
         if (!response.ok) throw new Error('Błąd pobierania filtrów');
         const data = await response.json();
         populateSelect('wydawca_id', data.wydawcy, 'wydawca_id', 'wydawca_nazwa');
