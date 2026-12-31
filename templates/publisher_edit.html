@@ -9,7 +9,7 @@
     <style>
         fieldset { border:0; margin:0; padding:0; max-width:600px; min-width:0 }
         legend { font-weight:bold; padding:0; margin-bottom:10px }
-        .years { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px }
+        .range-fields { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px }
     </style>
 </head>
 <body>
@@ -28,11 +28,24 @@
         {% endfor %}
         <fieldset>
             <legend>Daty skrajne (opcjonalnie)</legend>
-            <div class="years">
+            <div class="range-fields">
                 {% for field, label in [('wydawca_rok_od', 'Od roku'), ('wydawca_rok_do', 'Do roku')] %}
                 <div class="field">
                     <label for="{{ field }}">{{ label }}</label>
                     <input id="{{ field }}" name="{{ field }}" type="number" min="1000" max="9999" value="{{ publisher[field] or '' }}">
+                </div>
+                {% endfor %}
+            </div>
+        </fieldset>
+        <fieldset>
+            <legend>Zakres wzorów (opcjonalnie)</legend>
+            <div class="range-fields">
+                {% for field, label, hint in [('wydawca_numer_min', 'Numer wzoru od', 'Domyślnie od 1.'),
+                                              ('wydawca_numer_max', 'Numer wzoru do', 'Domyślnie do najwyższego numeru w serii.')] %}
+                <div class="field">
+                    <label for="{{ field }}">{{ label }}</label>
+                    <input id="{{ field }}" name="{{ field }}" type="number" min="1" value="{{ publisher[field] or '' }}">
+                    <small class="hint">{{ hint }}</small>
                 </div>
                 {% endfor %}
             </div>

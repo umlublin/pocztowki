@@ -25,7 +25,8 @@ def create_demo_data(root):
             );
             CREATE TABLE wydawcy (
                 wydawca_id TEXT PRIMARY KEY, wydawca_key TEXT NOT NULL UNIQUE,
-                wydawca_nazwa TEXT NOT NULL UNIQUE, wydawca_rok_od INTEGER, wydawca_rok_do INTEGER
+                wydawca_nazwa TEXT NOT NULL UNIQUE, wydawca_rok_od INTEGER, wydawca_rok_do INTEGER,
+                wydawca_numer_min INTEGER, wydawca_numer_max INTEGER
             );
             CREATE TABLE cenzura (cenzura_id INTEGER PRIMARY KEY, cenzura_numer TEXT, year_from TEXT NOT NULL, year_to TEXT);
             CREATE TABLE wzory (
@@ -41,7 +42,8 @@ def create_demo_data(root):
             );
             INSERT INTO miasta (miasto_id, miasto_nazwa, "default") VALUES (1, 'Lublin', TRUE), (2, 'Kraków', FALSE);
             INSERT INTO autorzy (autor_id, autor_nazwa) VALUES (1, 'Jan Kowalski'), (2, 'Anna Nowak');
-            INSERT INTO wydawcy VALUES ('1', '01', 'Seria demonstracyjna', NULL, NULL);
+            INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa)
+                VALUES ('1', '01', 'Seria demonstracyjna');
             INSERT INTO cenzura VALUES (1, 'D1', '1960', NULL);
             INSERT INTO wzory VALUES (1, 'Panorama Lublina', 1, 1, 1, 1),
                                      (2, 'Rynek w Krakowie', 13, 2, 2, 1);

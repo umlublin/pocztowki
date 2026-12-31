@@ -310,9 +310,9 @@ class CatalogTest(unittest.TestCase):
         self.assertIn('Dodaj serię', self.client.get('/view/1').get_data(as_text=True))
         page = self.client.get('/publishers').get_data(as_text=True)
         headings = [cell.split('</th>')[0] for cell in page.split('<th scope="col">')[1:]]
-        self.assertEqual(headings, ['ID do importu', 'Numer serii', 'Nazwa serii', 'Daty skrajne'])
+        self.assertEqual(headings, ['ID do importu', 'Numer serii', 'Nazwa serii', 'Daty skrajne', 'Zakres wzorów'])
         cells = [cell.split('</td>')[0].strip() for cell in page.split('<td>')[1:]]
-        self.assertEqual(cells, ['1', '01', '<a href="/?wydawca_id=1">Seria demonstracyjna</a> (12)', '—'])
+        self.assertEqual(cells, ['1', '01', '<a href="/?wydawca_id=1">Seria demonstracyjna</a> (12)', '—', '—'])
 
     def test_series_date_range_and_edit_fields(self):
         self.login('demo-admin')
@@ -324,6 +324,29 @@ class CatalogTest(unittest.TestCase):
         self.assertIn('Daty skrajne', form)
         for field, year in [('wydawca_rok_od', 1950), ('wydawca_rok_do', 1970)]:
             self.assertRegex(form, f'name="{field}"[^>]+value="{year}"')
+
+    def test_series_pattern_range_edit_and_validation(self):
+        self.login('demo-admin')
+        data = dict(wydawca_id='ABC', wydawca_key='A', wydawca_nazwa='Nowa seria')
+        api = '/api/publishers'
+        for start, end in [(870, 834), (0, 1), ('1.5', ''), ('', -1), ('', 2**63)]:
+            response = self.client.post(api, json=dict(data, wydawca_numer_min=start, wydawca_numer_max=end))
+            self.assertEqual(response.status_code, 400)
+        response = self.client.post(api, json=dict(data, wydawca_numer_min='834', wydawca_numer_max='870'))
+        self.assertEqual(response.status_code, 201)
+        form = self.client.get('/publishers/edit?id=ABC').get_data(as_text=True)
+        for field, value in [('wydawca_numer_min', 834), ('wydawca_numer_max', 870)]:
+            self.assertRegex(form, f'name="{field}"[^>]+value="{value}"')
+        self.assertIn('<td>834-870</td>', self.client.get('/publishers').get_data(as_text=True))
+        page = self.client.get('/kompletnosc?wydawca_id=ABC').get_data(as_text=True)
+        self.assertIn('0 z 37', page)
+        self.assertEqual(page.count('class="missing"'), 37)
+        for start, end, label in [(834, '', 'od 834'), ('', 870, 'do 870'), ('', '', '—')]:
+            result = self.client.put(api + '?id=ABC', json=dict(data, wydawca_numer_min=start, wydawca_numer_max=end))
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.get_json()['wydawca_numer_min'], start or None)
+            self.assertEqual(result.get_json()['wydawca_numer_max'], end or None)
+            self.assertIn(f'<td>{label}</td>', self.client.get('/publishers?q=ABC').get_data(as_text=True))
 
     def test_publisher_management(self):
         data = dict(wydawca_id='007', wydawca_key='P. 07', wydawca_nazwa='Nowa seria',
@@ -363,7 +386,7 @@ class CatalogTest(unittest.TestCase):
     def test_publisher_delete_preserves_unused_patterns(self):
         self.login('demo-admin')
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO wydawcy VALUES ('ABC', 'A.B.C.', 'Test', NULL, NULL)")
+            db.execute("INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa) VALUES ('ABC', 'A.B.C.', 'Test')")
             db.execute("INSERT INTO wzory VALUES (3, 'Park', 'C1', 1, 1, 'ABC')")
         self.assertEqual(self.client.delete('/api/publishers?id=ABC').status_code, 200)
         with closing(sqlite3.connect(self.database)) as db:
@@ -532,9 +555,9 @@ class CatalogTest(unittest.TestCase):
 
     def test_completeness_scopes_numbers_to_publisher_and_handles_empty_series(self):
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO wydawcy VALUES ('007', '7', 'Seria', NULL, NULL)")
+            db.execute("INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa) VALUES ('007', '7', 'Seria')")
             db.execute("INSERT INTO wzory VALUES (3, 'Park', 26, 1, 1, '007')")
-            db.execute("INSERT INTO wydawcy VALUES ('0', 'Z', 'Pusta', NULL, NULL)")
+            db.execute("INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa) VALUES ('0', 'Z', 'Pusta')")
         page = self.client.get('/kompletnosc?wydawca_id=007').get_data(as_text=True)
         self.assertIn('value="007" selected', page)
         self.assertIn('1 z 26', page)
@@ -547,6 +570,35 @@ class CatalogTest(unittest.TestCase):
         self.assertIn('nie ma jeszcze wzorów', empty)
         self.assertNotIn('<table>', empty)
         self.assertEqual(self.client.get('/kompletnosc?wydawca_id=404').status_code, 404)
+
+    def test_completeness_uses_inclusive_series_limits_and_counts_only_matching_patterns(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO wzory (wydawca_id, wzor_numer) VALUES ('1', 834), ('1', 870), ('1', 875)")
+            db.execute('UPDATE wydawcy SET wydawca_numer_min = 834, wydawca_numer_max = 870')
+        page = self.client.get('/kompletnosc').get_data(as_text=True)
+        self.assertIn('2 z 37', page)
+        self.assertIn('<progress value="2" max="37"', page)
+        self.assertIn('Brakuje <strong>35</strong>', page)
+        self.assertEqual(page.count('<td'), 37)
+        self.assertIn('01-834', page)
+        self.assertIn('01-870', page)
+        self.assertNotIn('01-875', page)
+        self.assertNotIn('01-13', page)
+
+    def test_completeness_partial_and_single_number_ranges(self):
+        for start, end, expected in [(10, None, '1 z 4'), (None, 5, '1 z 5'), (13, 13, '1 z 1'),
+                                     ('', '', '2 z 13'), (14, None, 'Brak wzorów w podanym zakresie')]:
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute('UPDATE wydawcy SET wydawca_numer_min = ?, wydawca_numer_max = ?', (start, end))
+            self.assertIn(expected, self.client.get('/kompletnosc').get_data(as_text=True))
+
+    def test_completeness_pagination_starts_at_series_minimum(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wydawcy SET wydawca_numer_min = 834, wydawca_numer_max = 5834')
+        page = self.client.get('/kompletnosc?page=2').get_data(as_text=True)
+        self.assertIn('0 z 5001', page)
+        self.assertIn('01-5834', page)
+        self.assertEqual(page.count('<td'), 1)
 
     def test_completeness_bounds_large_ranges(self):
         with closing(sqlite3.connect(self.database)) as db, db:

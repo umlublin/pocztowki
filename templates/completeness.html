@@ -36,11 +36,11 @@
         </select>
         <noscript><button type="submit">Pokaż</button></noscript>
     </form>
-    {% if highest %}
+    {% if total %}
     <div class="summary">
-        <span>Wzory w katalogu <strong>{{ patterns|length }} z {{ highest }}</strong></span>
-        <progress value="{{ patterns|length }}" max="{{ highest }}" aria-label="Kompletność serii"></progress>
-        <span>Brakuje <strong>{{ highest - patterns|length }}</strong></span>
+        <span>Wzory w katalogu <strong>{{ patterns|length }} z {{ total }}</strong></span>
+        <progress value="{{ patterns|length }}" max="{{ total }}" aria-label="Kompletność serii"></progress>
+        <span>Brakuje <strong>{{ total - patterns|length }}</strong></span>
     </div>
     {% macro pagination() %}
     {% if last_page > 1 %}
@@ -87,6 +87,7 @@
         </table>
     </div>
     {{ pagination() }}
+    {% elif publisher.wydawca_numer_min %}<p>Brak wzorów w podanym zakresie.</p>
     {% else %}<p>W tej serii nie ma jeszcze wzorów.</p>{% endif %}
     {% else %}<p>W katalogu nie ma jeszcze serii.</p>{% endif %}
 </main>
