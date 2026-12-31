@@ -117,7 +117,16 @@
             gap: 6px;
             min-width: 275px;
         }
+        .edition-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-top: auto;
+            padding-top: 6px;
+        }
         .edition {
+            display: flex;
+            flex-direction: column;
             background: #f4f7f9;
             border: 1px solid #dce5eb;
             border-radius: 6px;
@@ -151,6 +160,7 @@
             </select>
             <input type="hidden" name="wzor_numer">
             <input type="hidden" name="wzor_id">
+            {% if not patterns %}
             <input type="number" name="rok" min="0" step="1" placeholder="Rok wydania" aria-label="Rok wydania">
             <select id="tag" name="tag" aria-label="Tag">
                 <option value="">-- Dowolny tag --</option>
@@ -161,6 +171,7 @@
             <select id="cenzura_id" name="cenzura_id" aria-label="Numer cenzury">
                 <option value="">-- Dowolna cenzura --</option>
             </select>
+            {% endif %}
             <button type="submit">Szukaj</button>
             <button type="button" id="resetBtn" style="background:#777;">Reset</button>
             <select id="sort" name="sort"></select>
@@ -214,10 +225,12 @@
         populateSelect('wydawca_id', data.wydawcy, 'wydawca_id', 'wydawca_nazwa');
         populateSelect('miasto_id', data.miasta, 'miasto_id', 'miasto_nazwa');
         populateSelect('autor_id', data.autorzy, 'autor_id', 'autor_nazwa');
+        {% if not patterns %}
         if (!data.cenzura.some(c => c.cenzura_id === 0 || c.cenzura_numer.trim().toLowerCase() === '--brak--')) {
             document.getElementById('cenzura_id').add(new Option('--brak--', '0'));
         }
         populateSelect('cenzura_id', data.cenzura, 'cenzura_id', 'cenzura_numer');
+        {% endif %}
         populateSelect('sort', data.sort, 'field_id', 'field_name');
     }
 
@@ -244,14 +257,24 @@
             tile.append(number);
             for (const [label, value] of [
                 ['rok', Number(item.wydanie_rok) ? item.wydanie_rok : '—'],
-                ['nakład', item.wydanie_naklad],
+                ['nakład', Number(item.wydanie_naklad) === 0 ? '—' : item.wydanie_naklad],
                 ['cenzura', item.cenzura_numer],
-                ['zamówienie', item.wydanie_zamowienie],
+                ['zam.', item.wydanie_zamowienie],
             ]) {
                 const line = document.createElement('div');
                 line.textContent = `${label}: ${value ?? '—'}`;
                 tile.append(line);
             }
+            const tags = document.createElement('div');
+            tags.className = 'edition-tags';
+            for (const tag of (item.wydanie_tag || '').split(',')) {
+                if (!tag.trim()) continue;
+                const badge = document.createElement('span');
+                badge.className = 'badge badge-city';
+                badge.textContent = tag.trim();
+                tags.append(badge);
+            }
+            if (tags.childElementCount) tile.append(tags);
             grid.append(tile);
         }
         cell.append(grid);
@@ -372,14 +395,14 @@
         return loadCards();
     }
 
-    form.addEventListener('reset', () => form.elements.tag.querySelector('[data-legacy]')?.remove());
+    form.addEventListener('reset', () => form.elements.tag?.querySelector('[data-legacy]')?.remove());
 
     function restoreSearch() {
         const params = new URLSearchParams(location.search);
         form.reset();
         form.elements.wzor_id.value = "";
         for (const name of ['q', 'wydawca_id', 'autor_id', 'miasto_id', 'sort', 'wzor_numer', 'wzor_id', 'rok', 'tag', 'cenzura_id']) {
-            if (!params.has(name)) continue;
+            if (!params.has(name) || !form.elements[name]) continue;
             const input = form.elements[name];
             let value = params.get(name);
             if (name === 'tag') {
