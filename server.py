@@ -38,6 +38,7 @@ AVAILABLE_TAGS = [
     'kolor',
     'ramka',
     'lotnicze',
+    'text',
 ]
 
 # Pierwsza opcja wyznacza domyślne sortowanie w formularzu i w API.
@@ -365,6 +366,9 @@ def api_search():
         wyd.wydanie_tag, wyd.wydanie_cenzura, c.cenzura_numer, wyd.wydanie_zamowienie,
         wyd.awers_id, wyd.rewers_id
     """
+    search_summary = not patterns and tag == 'text' and 'wydanie_podsumowanie' in edition_columns(conn)
+    if search_summary:
+        edition_fields += ', wyd.wydanie_podsumowanie'
     sql = f"""
           SELECT {edition_fields},
                  wz.wzor_id, \
@@ -388,8 +392,11 @@ def api_search():
 
     if query:
         search_term = f"%{query}%"
-        sql += " AND (wz.wzor_opis LIKE ? OR wz.wzor_numer LIKE ?)"
-        params.extend([search_term, search_term])
+        fields = ['wz.wzor_opis', 'wz.wzor_numer']
+        if search_summary:
+            fields.append('wyd.wydanie_podsumowanie')
+        sql += " AND (" + " OR ".join(f"{field} LIKE ?" for field in fields) + ")"
+        params.extend([search_term] * len(fields))
 
     if rok_filter is not None:
         sql += " AND wyd.wydanie_rok = ?"
@@ -524,10 +531,16 @@ def validate_markdown(text):
     return text
 
 
-def ensure_markdown_column(conn):
+def edition_columns(conn):
+    return {row['name'] for row in conn.execute('PRAGMA table_info(wydanie)')}
+
+
+def ensure_description_columns(conn):
     # Wywoływane w transakcji zapisu, również dla baz sprzed dodania opisów.
-    if not any(row['name'] == 'wydanie_markdown' for row in conn.execute('PRAGMA table_info(wydanie)')):
-        conn.execute('ALTER TABLE wydanie ADD COLUMN wydanie_markdown TEXT')
+    columns = edition_columns(conn)
+    for field in ('wydanie_markdown', 'wydanie_podsumowanie'):
+        if field not in columns:
+            conn.execute(f'ALTER TABLE wydanie ADD COLUMN {field} TEXT')
 
 
 @app.route('/api/markdown/preview', methods=['POST'])
@@ -1144,12 +1157,14 @@ def api_card_update(wydanie_id):
         for field in text_fields:
             if not isinstance(data.get(field), str):
                 raise ValueError(f'Pole {field} jest wymagane i musi być tekstem.')
-        for field in ('wydanie_cenzura', 'wzor_numer'):
+        for field in ('wydanie_cenzura', 'wzor_numer', 'wydanie_podsumowanie'):
             if field in data and not isinstance(data[field], str):
                 raise ValueError(f'Pole {field} musi być tekstem.')
         year = read_integer(data, 'wydanie_rok', 0, 0)
         edition_values = {field: data[field] for field in ('wydanie_numer', 'wydanie_tag')}
         edition_values['wydanie_rok'] = year
+        if 'wydanie_podsumowanie' in data:
+            edition_values['wydanie_podsumowanie'] = data['wydanie_podsumowanie'].strip() or None
         if 'wydanie_markdown' in data:
             edition_values['wydanie_markdown'] = validate_markdown(data['wydanie_markdown']) or None
         if 'wydanie_naklad' in data:
@@ -1190,8 +1205,8 @@ def api_card_update(wydanie_id):
 
         if 'cenzura_id' in references:
             edition_values['cenzura_id'] = references.pop('cenzura_id')
-        if 'wydanie_markdown' in edition_values:
-            ensure_markdown_column(conn)
+        if 'wydanie_markdown' in edition_values or 'wydanie_podsumowanie' in edition_values:
+            ensure_description_columns(conn)
         edition_assignments = ', '.join(f'{column} = ?' for column in edition_values)
         conn.execute(f'UPDATE wydanie SET {edition_assignments} WHERE wydanie_id = ?',
                      (*edition_values.values(), wydanie_id))
@@ -1223,7 +1238,8 @@ def read_markdown(file):
     if len(raw) > MARKDOWN_LIMIT:
         raise ValueError(f'Plik {file.filename} przekracza 1 MiB.')
     try:
-        return validate_markdown(raw.decode('utf-8-sig')) or None
+        text = validate_markdown(raw.decode('utf-8-sig'))
+        return text if text.strip() else None
     except UnicodeDecodeError:
         raise ValueError(f'Zapisz plik {file.filename} w kodowaniu UTF-8.') from None
 
@@ -1338,10 +1354,12 @@ def import_cards():
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
 
-                ensure_markdown_column(conn)
+                ensure_description_columns(conn)
                 for pair in pairs:
                     front, reverse, metadata = pair.front, pair.reverse, pair.metadata
-                    existing = find_duplicate_edition(conn, metadata)
+                    # Korespondencja wyróżnia egzemplarz nawet przy identycznych danych wydania.
+                    description = read_markdown(pair.markdown)
+                    existing = None if description else find_duplicate_edition(conn, metadata)
                     if existing is not None:
                         warnings.append({
                             'code': 'duplicate',
@@ -1353,6 +1371,9 @@ def import_cards():
                         continue
                     if next_id + 1 > SQLITE_MAX_INTEGER:
                         raise ValueError('Brak wolnych numerów skanów.')
+                    tags = metadata['wydanie_tag']
+                    if description:
+                        tags = [tag for tag in tags if tag.casefold() != 'text'] + ['text']
                     print_run = metadata['wydanie_naklad']
                     publisher = metadata['wydawca_id']
                     if conn.execute('SELECT 1 FROM wydawcy WHERE wydawca_id = ?', (publisher,)).fetchone() is None:
@@ -1389,7 +1410,7 @@ def import_cards():
                         'wydanie_markdown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         (pattern_id, censor, print_run, next_id, next_id + 1, metadata['wydanie_numer'],
                          metadata['wydanie_rok'], metadata['wydanie_cenzura'], metadata['wydanie_zamowienie'],
-                         ",".join(metadata['wydanie_tag']), read_markdown(pair.markdown)),
+                         ",".join(tags), description),
                     )
                     editions.append(edition.lastrowid)
                     for file in (front, reverse):
@@ -1414,6 +1435,11 @@ def import_cards():
 
 
 # --- Widoki HTML ---
+
+
+@app.route('/transkrybcja')
+def transcriptions():
+    return render_template('index.html', user=get_user_data(), transcriptions=True)
 
 
 @app.route('/wzory')

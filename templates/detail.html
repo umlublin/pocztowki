@@ -394,6 +394,7 @@
 
     const additionalEditFields = {
         wydanie_markdown: 'editMarkdown',
+        wydanie_podsumowanie: 'editSummary',
         wzor_numer: 'editWzorNumer',
         wydanie_naklad: 'editNaklad',
         wydanie_cenzura: 'editCenzuraOpis',
@@ -490,16 +491,14 @@
         
         availableTags.forEach(tag => {
             if(!tag) return;
-            const div = document.createElement('div');
-            div.className = 'checkbox-item';
+            const label = document.createElement('label');
+            label.className = 'checkbox-item';
             const chk = document.createElement('input');
             chk.type = 'checkbox';
             chk.value = tag;
-            if(currentTags.includes(tag)) chk.checked = true;
-            
-            div.appendChild(chk);
-            div.appendChild(document.createTextNode(tag));
-            tagsContainer.appendChild(div);
+            chk.checked = currentTags.includes(tag);
+            label.append(chk, tag);
+            tagsContainer.appendChild(label);
         });
     }
 
