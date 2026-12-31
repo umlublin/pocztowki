@@ -39,12 +39,20 @@ AVAILABLE_TAGS = [
     'lotnicze',
 ]
 
-SEARCH_SORT_FIELDS = {
-    'wydanie_rok': ('Rok wydania', 'wyd.wydanie_rok'),
-    'wzor_numer': ('Numer', 'wz.wzor_numer'),
+# Pierwsza opcja wyznacza domyślne sortowanie w formularzu i w API.
+COMMON_SORT_FIELDS = {
     'miasto_nazwa': ('Miasto', 'm.miasto_nazwa'),
     'autor_nazwa': ('Autor', 'a.autor_nazwa'),
     'wydawca_nazwa': ('Seria', 'pub.wydawca_nazwa'),
+}
+SEARCH_SORT_FIELDS = {
+    'wydanie_rok': ('Rok wydania', 'wyd.wydanie_rok'),
+    'wzor_numer': ('Numer', 'wz.wzor_numer'),
+    **COMMON_SORT_FIELDS,
+}
+PATTERN_SORT_FIELDS = {
+    'wzor_numer': ('Numer wzoru', 'wz.wzor_numer'),
+    **COMMON_SORT_FIELDS,
 }
 SQLITE_MAX_INTEGER = 2**63 - 1
 EDITABLE_DICTIONARIES = {
@@ -278,6 +286,7 @@ def api_filters():
     cursor.execute("SELECT cenzura_id, cenzura_numer FROM cenzura ORDER BY cenzura_numer ASC")
     cenzura = dict_list_from_rows(cursor.fetchall())
 
+    sort_fields = PATTERN_SORT_FIELDS if request.args.get('group') == 'wzor' else SEARCH_SORT_FIELDS
     return jsonify({
         'miasta': cities,
         'autorzy': authors,
@@ -285,7 +294,7 @@ def api_filters():
         'cenzura': cenzura,
         'tagi': AVAILABLE_TAGS,
         'sort': [{'field_id': key, 'field_name': label}
-                 for key, (label, _) in SEARCH_SORT_FIELDS.items()]
+                 for key, (label, _) in sort_fields.items()]
     })
 
 
@@ -339,7 +348,7 @@ def api_search():
     wzor_numer = request.args.get('wzor_numer', type=str)
     cenzura_id = request.args.get('cenzura_id', type=int)
     tag = request.args.get('tag', '').strip().casefold()
-    sort_filter = request.args.get('sort', type=str, default='wydanie_rok')
+    sort_filter = request.args.get('sort')
     offset = request.args.get('offset', type=int, default=0)
     if any(value is not None and not 0 <= value <= SQLITE_MAX_INTEGER
            for value in (rok_filter, miasto_filter, autor_filter, cenzura_id, pattern_id)):
@@ -411,7 +420,8 @@ def api_search():
         sql += " AND has_tag(wyd.wydanie_tag, ?)"
         params.append(tag)
 
-    _, sort_column = SEARCH_SORT_FIELDS.get(sort_filter, SEARCH_SORT_FIELDS['wydanie_rok'])
+    sort_fields = PATTERN_SORT_FIELDS if patterns else SEARCH_SORT_FIELDS
+    _, sort_column = sort_fields.get(sort_filter, next(iter(sort_fields.values())))
     if patterns:
         sql += f" AND wz.wzor_id IS NOT NULL GROUP BY wz.wzor_id ORDER BY MIN({sort_column}), wz.wzor_id"
     else:
