@@ -7,6 +7,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from migrate_sources import ensure_sources
+
 
 def create_demo_data(root):
     root = Path(root)
@@ -49,6 +51,7 @@ def create_demo_data(root):
             INSERT INTO wzory VALUES (1, 'Panorama Lublina', 1, 1, 1, 1),
                                      (2, 'Rynek w Krakowie', 13, 2, 2, 1);
         """)
+        ensure_sources(db)
         db.executemany(
             """INSERT INTO wydanie
                   (wydanie_id, wzor_id, wydanie_numer, wydanie_rok, wydanie_tag, awers_id, rewers_id)

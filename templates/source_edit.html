@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% set title = 'Edycja źródła' if source else 'Dodaj źródło' %}
+    <title>{{ title }}</title>
+    {% include 'photographers_style.html' %}
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <a href="{{ url_for('sources') }}">← Lista źródeł</a>
+    <h1>{{ title }}</h1>
+    {% if source %}<p>Zmiana nazwy może zmienić kod źródła używany w kolejnych importach.</p>{% endif %}
+    <form id="source-form" action="{{ url_for('update_source', source_id=source.zrodlo_id if source else none) }}">
+        <div class="field">
+            <label for="zrodla_nazwa">Nazwa źródła (wymagana)</label>
+            <input id="zrodla_nazwa" name="zrodla_nazwa" value="{{ source.zrodla_nazwa or '' }}" required maxlength="200">
+        </div>
+        <div class="field">
+            <label for="zrodlo_url">Strona internetowa (opcjonalnie)</label>
+            <input id="zrodlo_url" name="zrodlo_url" type="url" maxlength="2048"
+                   placeholder="https://" value="{{ source.zrodlo_url or '' }}">
+        </div>
+        <div class="actions"><button type="submit" id="save-button">{{ 'Zapisz zmiany' if source else 'Dodaj źródło' }}</button><a href="{{ url_for('sources') }}">Anuluj</a></div>
+        <p id="save-status" role="status" aria-live="polite"></p>
+    </form>
+</main>
+<script>
+    const form = document.getElementById('source-form');
+    const status = document.getElementById('save-status');
+    const button = document.getElementById('save-button');
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        button.disabled = true;
+        status.textContent = 'Zapisywanie…';
+        try {
+            const response = await fetch(form.action, {
+                method: '{{ "PUT" if source else "POST" }}',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(Object.fromEntries(new FormData(form))),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Nie udało się zapisać zmian.');
+            window.location.assign({{ url_for('sources')|tojson }});
+        } catch (error) {
+            status.textContent = error.message || 'Błąd połączenia. Spróbuj ponownie.';
+        } finally {
+            button.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>

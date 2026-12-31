@@ -15,6 +15,7 @@ import local_import
 import server
 from demo_data import create_demo_data
 from migrate_authors import migrate
+from migrate_sources import ensure_sources
 
 
 class CatalogTest(unittest.TestCase):
@@ -975,6 +976,97 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(last.count('<td'), 1)
         self.assertIn('2 z 5001', last)
 
+    def test_source_migration_defaults_and_preserves_assignments(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript("""
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE wydanie (wydanie_id INTEGER PRIMARY KEY, wzor_id INTEGER);
+                INSERT INTO wydanie (wzor_id) VALUES (10);
+            """)
+            ensure_sources(db)
+            self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT * FROM zrodla').fetchall(),
+                             [(1, 'Kolekcja prywatna', 'https://pocztowki.online')])
+            self.assertEqual(db.execute('SELECT zrodlo_id FROM wydanie').fetchone(), (1,))
+            with db:
+                db.execute("INSERT INTO zrodla (zrodla_nazwa) VALUES ('Muzeum')")
+                db.execute('UPDATE wydanie SET zrodlo_id = 2')
+                db.execute('INSERT INTO wydanie (wzor_id) VALUES (20)')
+            ensure_sources(db)
+            self.assertEqual(db.execute('SELECT zrodlo_id FROM wydanie ORDER BY wydanie_id').fetchall(),
+                             [(2,), (1,)])
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute('DELETE FROM zrodla WHERE zrodlo_id = 2')
+
+    def test_source_permissions_validation_and_card_assignment(self):
+        data = dict(zrodla_nazwa='Muzeum Narodowe', zrodlo_url='https://example.org')
+        self.assertIn('Kolekcja prywatna', self.client.get('/sources').get_data(as_text=True))
+        self.login('other')
+        self.assertEqual(self.client.get('/sources/new').status_code, 403)
+        self.assertEqual(self.client.post('/api/sources', json=data).status_code, 403)
+        self.assertEqual(self.client.delete('/api/sources/2').status_code, 403)
+        self.login('demo-admin')
+        for change in [dict(zrodla_nazwa='  '), dict(zrodlo_url='javascript:alert(1)')]:
+            self.assertEqual(self.client.post('/api/sources', json={**data, **change}).status_code, 400)
+        created = self.client.post('/api/sources', json=data)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json['zrodlo_id'], 2)
+        self.assertIn(b'&amp;Muzeum_Narodowe', self.client.get('/sources?q=muzeum').data)
+        self.assertEqual(self.client.post('/api/sources', json={'zrodla_nazwa': 'muzeum_narodowe'}).status_code, 409)
+        for invalid in [0, None, 100]:
+            self.assertEqual(self.client.put('/api/card/1', json=dict(self.edit, zrodlo_id=invalid)).status_code, 400)
+        self.assertEqual(self.client.put('/api/card/1', json=dict(self.edit, zrodlo_id='2')).status_code, 200)
+        self.assertEqual(self.client.put('/api/card/1', json=self.edit).status_code, 200)
+        card = self.client.get('/api/card/1').json
+        self.assertEqual({key: card[key] for key in data}, data)
+        self.assertEqual(self.client.get('/api/card/2').json['zrodlo_id'], 1)
+        self.assertEqual([c['wydanie_id'] for c in self.client.get('/api/search?zrodlo_id=2').json], [1])
+        self.assertEqual(self.client.delete('/api/sources/1').status_code, 409)
+        self.assertEqual(self.client.delete('/api/sources/2').status_code, 409)
+        self.assertEqual(self.client.put('/api/sources/2', json={'zrodla_nazwa': 'Biblioteka'}).status_code, 200)
+        self.assertEqual(self.client.get('/api/card/1').json['zrodla_nazwa'], 'Biblioteka')
+        self.assertEqual(self.client.put('/api/card/1', json=dict(self.edit, zrodlo_id=1)).status_code, 200)
+        self.assertEqual(self.client.delete('/api/sources/2').status_code, 200)
+
+    def test_import_resolves_source_and_compares_duplicates_within_source(self):
+        self.login('demo-admin')
+        self.client.post('/api/sources', json={'zrodla_nazwa': 'Muzeum Narodowe'})
+        for code in ['&Nieznane', '&', '&Muzeum_Narodowe &Muzeum_Narodowe']:
+            response = self.post_scans('p1 Teatr.jpg', 'p2 1-30.jpg', 'p3 Rynek.jpg', f'p4 1-31 {code}.jpg')
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(self.client.get('/api/card/13').status_code, 404)
+            self.assertFalse((self.images / '3.jpg').exists())
+        response = self.post_scans(
+            'p1 Teatr.jpg', 'p2 1-30 &Muzeum_Narodowe %1942 #kolor.jpg',
+            'p3 Teatr.jpg', 'p4 1-30 %1942.jpg',
+            'p5 Teatr.jpg', 'p6 1-30 %1942 &muzeum_narodowe.jpg',
+        )
+        self.assertEqual(response.status_code, 201, response.json)
+        museum, private = response.json['wydania']
+        self.assertEqual([w['wydanie_id'] for w in response.json['warnings']], [museum])
+        cards = [self.client.get(f'/api/card/{i}').json for i in [museum, private]]
+        self.assertEqual([c['zrodlo_id'] for c in cards], [2, 1])
+        self.assertEqual(cards[0]['wzor_id'], cards[1]['wzor_id'])
+        self.assertEqual(cards[0]['wydanie_tag'], 'kolor')
+        self.assertEqual(self.client.delete(f'/api/card/{museum}/duplicate', json={'keep_id': private}).status_code, 409)
+
+    def test_external_only_frame_and_mixed_pattern_statistics(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO zrodla (zrodla_nazwa) VALUES ('Muzeum')")
+            db.execute('UPDATE wydanie SET zrodlo_id = 2 WHERE wzor_id = 1 OR wydanie_id = 11')
+        page = self.client.get('/kompletnosc').get_data(as_text=True)
+        self.assertEqual(page.count('class="thumbnail external-only"'), 1)
+        self.assertIn('thumbnail external-only', page.split('<td>')[1])
+        totals, external = self.client.get('/statystyka').get_data(as_text=True).split('W tym z innych źródeł')
+        self.assertIn('<dt>Wydania</dt><dd>12</dd>', totals)
+        self.assertIn('<dt>Wzory</dt><dd>2</dd>', external)
+        self.assertIn('<dt>Wydania</dt><dd>11</dd>', external)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wydanie SET zrodlo_id = 1 WHERE wydanie_id = 2')
+        page = self.client.get('/kompletnosc').get_data(as_text=True)
+        self.assertNotIn('class="thumbnail external-only"', page)
+        self.assertIn('href="/view/1"', page)
+
     def test_statistics_and_new_author_on_catalog_schema(self):
         page = self.client.get('/statystyka').get_data(as_text=True)
         self.assertIn('href="/statystyka"', self.client.get('/').get_data(as_text=True))
@@ -983,7 +1075,7 @@ class CatalogTest(unittest.TestCase):
         self.database.unlink()
         with closing(sqlite3.connect(self.database)) as db:
             db.executescript((Path(server.app.root_path) / 'schema.sql').read_text(encoding='utf-8'))
-        self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 3)
+        self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 5)
         self.assertIn('nie ma jeszcze serii', self.client.get('/kompletnosc').get_data(as_text=True))
         self.login('demo-admin')
         result = self.client.post('/api/photographers', json={'autor_nazwa': 'Jan Test'})

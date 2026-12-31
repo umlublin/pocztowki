@@ -206,6 +206,9 @@
             <input type="hidden" name="wzor_numer">
             <input type="hidden" name="wzor_id">
             {% if not patterns %}
+            <select id="zrodlo_id" name="zrodlo_id" aria-label="Źródło">
+                <option value="">-- Dowolne źródło --</option>
+            </select>
             <input type="number" name="rok" min="0" step="1" placeholder="Rok wydania" aria-label="Rok wydania">
             {% if not transcriptions %}
             <select id="tag" name="tag" aria-label="Tag">
@@ -275,6 +278,7 @@
         populateSelect('miasto_id', data.miasta, 'miasto_id', 'miasto_nazwa');
         populateSelect('autor_id', data.autorzy, 'autor_id', 'autor_nazwa');
         {% if not patterns %}
+        populateSelect('zrodlo_id', data.zrodla, 'zrodlo_id', 'zrodla_nazwa');
         if (!data.cenzura.some(c => c.cenzura_id === 0 || c.cenzura_numer.trim().toLowerCase() === '--brak--')) {
             document.getElementById('cenzura_id').add(new Option('--brak--', '0'));
         }
@@ -511,7 +515,7 @@
         const params = new URLSearchParams(location.search);
         form.reset();
         form.elements.wzor_id.value = "";
-        for (const name of ['q', 'wydawca_id', 'autor_id', 'miasto_id', 'sort', 'wzor_numer', 'wzor_id', 'rok', 'tag', 'cenzura_id']) {
+        for (const name of ['q', 'wydawca_id', 'autor_id', 'miasto_id', 'sort', 'wzor_numer', 'wzor_id', 'rok', 'tag', 'cenzura_id', 'zrodlo_id']) {
             if (!params.has(name) || !form.elements[name]) continue;
             const input = form.elements[name];
             let value = params.get(name);

@@ -17,6 +17,10 @@
         .thumbnail { display:grid; place-items:center; aspect-ratio:3/2; margin-bottom:7px; border-radius:4px;
             background:#e4f3ef; color:#12695f; font-size:.8rem; box-sizing:border-box }
         img { width:100%; height:100%; object-fit:contain; min-height:0; border-radius:4px; background:#f4f7f6 }
+        .external-only { border: 3px solid #bc3035 }
+        .legend { color: #526575; font-size: .9rem }
+        .legend::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-right: 7px;
+            border: 2px solid #bc3035; border-radius: 3px; vertical-align: middle }
         .missing { color:#576875 }
         .missing .thumbnail { border:1px dashed #afbec6; background:#f7f9fa; color:#8496a1; font-size:1.2rem }
         .pages { margin:12px 0; display:flex; flex-wrap:wrap; gap:12px }
@@ -44,6 +48,9 @@
         <progress value="{{ patterns|length }}" max="{{ total }}" aria-label="Kompletność serii"></progress>
         <span>Brakuje <strong>{{ total - patterns|length }}</strong></span>
     </div>
+    {% if patterns.values()|selectattr('external_only')|first %}
+    <p class="legend">Czerwona ramka oznacza wzór dostępny wyłącznie w innych źródłach.</p>
+    {% endif %}
     {% macro pagination() %}
     {% if last_page > 1 %}
     <nav class="pages" aria-label="Zakres numerów">
@@ -68,7 +75,8 @@
                     {% if pattern %}
                     <td>
                         {% if pattern.wydanie_id is not none %}<a href="{{ url_for('view_card', card_id=pattern.wydanie_id) }}">{% endif %}
-                        <span class="thumbnail">
+                        <span class="thumbnail{% if pattern.external_only %} external-only{% endif %}">
+                            {% if pattern.external_only %}<span class="sr-only">Tylko w innych źródłach</span>{% endif %}
                             {% if pattern.awers_id is not none %}
                             <img loading="lazy" src="{{ url_for('serve_thumbnail', img_id=pattern.awers_id) }}" alt="" onerror="this.replaceWith('Brak skanu')">
                             {% else %}Brak skanu{% endif %}
