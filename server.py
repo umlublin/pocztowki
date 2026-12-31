@@ -484,7 +484,7 @@ def api_card_detail(wydanie_id):
     return jsonify(dict_from_row(row))
 
 
-def read_card_integer(data, field, minimum, empty_value):
+def read_integer(data, field, minimum, empty_value):
     value = data[field]
     if value is None or value == '':
         return empty_value
@@ -550,6 +550,11 @@ def publisher_values(data):
     if (values['wydawca_rok_od'] and values['wydawca_rok_do']
             and values['wydawca_rok_od'] > values['wydawca_rok_do']):
         raise ValueError('Rok końcowy nie może być wcześniejszy niż początkowy.')
+    for key in ('wydawca_numer_min', 'wydawca_numer_max'):
+        values[key] = read_integer(data, key, 1, None) if key in data else None
+    if (values['wydawca_numer_min'] and values['wydawca_numer_max']
+            and values['wydawca_numer_min'] > values['wydawca_numer_max']):
+        raise ValueError('Końcowy numer wzoru nie może być mniejszy niż początkowy.')
     return values
 
 
@@ -580,20 +585,24 @@ def save_publisher():
                 return jsonify(success=True)
 
             columns = {row['name'] for row in conn.execute('PRAGMA table_info(wydawcy)')}
-            for column in ('wydawca_rok_od', 'wydawca_rok_do'):
+            for column in ('wydawca_rok_od', 'wydawca_rok_do', 'wydawca_numer_min', 'wydawca_numer_max'):
                 if column not in columns:
                     conn.execute(f'ALTER TABLE wydawcy ADD COLUMN {column} INTEGER')
             if request.method == 'POST':
                 conn.execute("""
-                    INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa, wydawca_rok_od, wydawca_rok_do)
-                    VALUES (:wydawca_id, :wydawca_key, :wydawca_nazwa, :wydawca_rok_od, :wydawca_rok_do)
+                    INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa,
+                        wydawca_rok_od, wydawca_rok_do, wydawca_numer_min, wydawca_numer_max)
+                    VALUES (:wydawca_id, :wydawca_key, :wydawca_nazwa,
+                        :wydawca_rok_od, :wydawca_rok_do, :wydawca_numer_min, :wydawca_numer_max)
                 """, values)
             else:
                 conn.execute('PRAGMA defer_foreign_keys = ON')
                 conn.execute("""
                     UPDATE wydawcy SET wydawca_id = :wydawca_id, wydawca_key = :wydawca_key,
                         wydawca_nazwa = :wydawca_nazwa, wydawca_rok_od = :wydawca_rok_od,
-                        wydawca_rok_do = :wydawca_rok_do WHERE wydawca_id = :old_id
+                        wydawca_rok_do = :wydawca_rok_do, wydawca_numer_min = :wydawca_numer_min,
+                        wydawca_numer_max = :wydawca_numer_max
+                    WHERE wydawca_id = :old_id
                 """, {**values, 'old_id': old_id})
                 if old_id != values['wydawca_id']:
                     conn.execute('UPDATE wzory SET wydawca_id = ? WHERE wydawca_id = ?',
@@ -801,16 +810,19 @@ def edit_censorship(mark_id):
 def completeness():
     db = get_db()
     publishers = db.execute("""
-        SELECT wydawca_id, wydawca_key, wydawca_nazwa FROM wydawcy
+        SELECT * FROM wydawcy
         ORDER BY wydawca_nazwa, wydawca_id
     """).fetchall()
     publisher_id = request.args.get('wydawca_id')
     if publisher_id is None and publishers:
         publisher_id = publishers[0]['wydawca_id']
-    publisher = next((p for p in publishers if p['wydawca_id'] == publisher_id), None)
+    publisher = next((dict(p) for p in publishers if p['wydawca_id'] == publisher_id), None)
     if publisher_id is not None and publisher is None:
         abort(404)
 
+    # Starsze bazy mogą jeszcze nie mieć kolumn zakresu.
+    first = (publisher or {}).get('wydawca_numer_min') or 1
+    last = (publisher or {}).get('wydawca_numer_max') or None
     patterns = {}
     if publisher:
         rows = db.execute("""
@@ -824,7 +836,7 @@ def completeness():
             number = row['wzor_numer']
             if isinstance(number, str) and re.fullmatch(r'[0-9]{1,19}', number):
                 number = int(number)
-            if not isinstance(number, int) or number < 1:
+            if not isinstance(number, int) or number < first or (last is not None and number > last):
                 continue
             # Zachowaj wzór bez skanu, ale preferuj pierwsze wydanie z dostępnym awersem.
             pattern = patterns.setdefault(number, dict(wydanie_id=row['wydanie_id'], awers_id=None))
@@ -832,14 +844,17 @@ def completeness():
             if pattern['awers_id'] is None and scan is not None and (images / f'{scan}.jpg').is_file():
                 pattern.update(wydanie_id=row['wydanie_id'], awers_id=scan)
 
-    highest = max(patterns, default=0)
+    if last is None:
+        last = max(patterns, default=0)
+    total = max(0, last - first + 1)
     # Pojedynczy omyłkowo wysoki numer nie powinien generować milionów komórek.
     page_size = 5000
-    last_page = max(1, (highest + page_size - 1) // page_size)
+    last_page = max(1, (total + page_size - 1) // page_size)
     page = min(last_page, max(1, request.args.get('page', 1, type=int)))
-    numbers = range((page - 1) * page_size + 1, min(highest, page * page_size) + 1)
+    start = first + (page - 1) * page_size
+    numbers = range(start, min(last + 1, start + page_size))
     return render_template('completeness.html', publishers=publishers, publisher=publisher,
-                           patterns=patterns, highest=highest, numbers=numbers,
+                           patterns=patterns, total=total, numbers=numbers,
                            page=page, last_page=last_page, user=get_user_data())
 
 
@@ -1001,15 +1016,15 @@ def api_card_update(wydanie_id):
         for field in ('wydanie_cenzura', 'wzor_numer'):
             if field in data and not isinstance(data[field], str):
                 raise ValueError(f'Pole {field} musi być tekstem.')
-        year = read_card_integer(data, 'wydanie_rok', 0, 0)
+        year = read_integer(data, 'wydanie_rok', 0, 0)
         edition_values = {field: data[field] for field in ('wydanie_numer', 'wydanie_tag')}
         edition_values['wydanie_rok'] = year
         if 'wydanie_naklad' in data:
-            edition_values['wydanie_naklad'] = read_card_integer(data, 'wydanie_naklad', 0, None)
+            edition_values['wydanie_naklad'] = read_integer(data, 'wydanie_naklad', 0, None)
         if 'wydanie_cenzura' in data:
             edition_values['wydanie_cenzura'] = data['wydanie_cenzura']
         references = {
-            field: read_card_integer(data, field, 0, None)
+            field: read_integer(data, field, 0, None)
             for field, _ in reference_fields if field != 'wydawca_id'
         }
         publisher = data.get('wydawca_id')
