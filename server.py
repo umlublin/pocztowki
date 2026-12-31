@@ -1087,7 +1087,7 @@ def read_postcard_scans(files):
     for front, reverse in zip(scans[::2], scans[1::2]):
         metadata = parse_postcard_meta(reverse[2])
         print(metadata)
-        if not metadata or not metadata['autor'].strip():
+        if not metadata or not metadata['wydanie_numer'].strip():
             raise ValueError(f'Nieprawidłowe dane rewersu: {reverse[1].name}.')
         if max(int(metadata['wydanie_naklad']), int(metadata['wzor_numer'])) > SQLITE_MAX_INTEGER:
             raise ValueError(f'Za duża wartość liczbowa w nazwie: {reverse[1].name}.')
@@ -1200,8 +1200,14 @@ def import_cards():
                     publisher = metadata['wydawca_id']
                     if conn.execute('SELECT 1 FROM wydawcy WHERE wydawca_id = ?', (publisher,)).fetchone() is None:
                         raise ValueError(f'Nie znaleziono serii o ID do importu „{publisher}”.')
-                    author = import_reference(authors, alias, metadata['autor'], 'podpisu fotografa')
-                    censor = import_reference(censorship, 'cenzura_numer', metadata['cenzura_numer'], 'znaku cenzury')
+                    if metadata['autor'] is not None:
+                        author = import_reference(authors, alias, metadata['autor'], 'podpisu fotografa')
+                    else:
+                        author = None
+                    if metadata['cenzura_numer'] is not None:
+                        censor = import_reference(censorship, 'cenzura_numer', metadata['cenzura_numer'], 'znaku cenzury')
+                    else:
+                        censor = None
                     if metadata['miasto'] is None:
                         defaults = [row['miasto_id'] for row in towns
                                     if 'default' in row.keys() and row['default'] in (True, '1', 'true')]
