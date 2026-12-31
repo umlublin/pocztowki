@@ -352,7 +352,7 @@ def api_search():
 
     edition_fields = 'MAX(wyd.awers_id) AS awers_id' if patterns else """
         wyd.wydanie_id, wyd.wydanie_numer, wyd.wydanie_rok, wyd.wydanie_naklad,
-        wyd.wydanie_tag, wyd.wydanie_cenzura, wyd.wydanie_zamowienie,
+        wyd.wydanie_tag, wyd.wydanie_cenzura, c.cenzura_numer, wyd.wydanie_zamowienie,
         wyd.awers_id, wyd.rewers_id
     """
     sql = f"""
@@ -367,6 +367,7 @@ def api_search():
                  a.autor_nazwa
           FROM wydanie wyd
                    LEFT JOIN wzory wz ON wyd.wzor_id = wz.wzor_id
+                   LEFT JOIN cenzura c ON wyd.cenzura_id = c.cenzura_id
                    LEFT JOIN miasta m ON wz.miasto_id = m.miasto_id
                    LEFT JOIN autorzy a ON wz.autor_id = a.autor_id
                    LEFT JOIN wydawcy pub ON wz.wydawca_id = pub.wydawca_id

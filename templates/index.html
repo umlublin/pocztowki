@@ -63,9 +63,12 @@
             width: 100%;
             border-collapse: collapse;
             min-width: 800px;
+            table-layout: fixed;
         }
 
         th, td {
+            box-sizing: border-box;
+            overflow-wrap: anywhere;
             padding: 12px 15px;
             text-align: left;
             border-bottom: 1px solid #eee;
@@ -109,20 +112,22 @@
             background: #e8f6f3;
             color: #1abc9c;
         }
-        {% if patterns %}
-        td:nth-child(3) { min-width: 150px; }
-        .editions {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
-            gap: 6px;
-            min-width: 275px;
-        }
         .edition-tags {
             display: flex;
             flex-wrap: wrap;
             gap: 5px;
             margin-top: auto;
             padding-top: 6px;
+        }
+        .preview-column { width: 155px; }
+        {% if patterns %}
+        .number-column { width: 90px; }
+        .description-column { width: 23%; }
+        .editions {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+            gap: 6px;
+            min-width: 275px;
         }
         .edition {
             display: flex;
@@ -139,6 +144,19 @@
         }
         .edition:hover, .edition:focus-visible { border-color: var(--accent-color); }
         .more-editions { display: inline-block; margin-top: 8px; }
+        {% else %}
+        .number-column { width: 155px; }
+        .details-column { width: 30%; }
+        .edition-details {
+            color: #526575;
+            font-size: .85rem;
+            line-height: 1.5;
+        }
+        .pattern-link {
+            color: #12695f;
+            font-size: 1rem;
+            font-weight: bold;
+        }
         {% endif %}
     </style>
 </head>
@@ -187,10 +205,10 @@
             <table>
                 <thead>
                 <tr>
-                    <th style="width: 60px;">Wzór</th>
-                    <th style="width: 140px;">Awers</th>
-                    <th>Dane pocztówki</th>
-                    <th>{% if patterns %}Wydania{% endif %}</th>
+                    <th class="number-column">{{ 'Wzór' if patterns else 'Wydanie' }}</th>
+                    <th class="preview-column">Awers</th>
+                    <th class="description-column">{{ 'Dane pocztówki' if patterns else 'Dane wzoru' }}</th>
+                    <th class="details-column">{{ 'Wydania' if patterns else 'Dane szczegółowe' }}</th>
                 </tr>
                 </thead>
                 <tbody id="resultsBody">
@@ -244,6 +262,29 @@
         }
     }
 
+    function appendEditionDetails(container, item, unknown = '—') {
+        for (const [label, value] of [
+            ['rok', Number(item.wydanie_rok) ? item.wydanie_rok : unknown],
+            ['nakład', Number(item.wydanie_naklad) === 0 ? unknown : item.wydanie_naklad],
+            ['cenzura', item.cenzura_numer],
+            ['zam.', item.wydanie_zamowienie],
+        ]) {
+            const line = document.createElement('div');
+            line.textContent = `${label}: ${value || '—'}`;
+            container.append(line);
+        }
+        const tags = document.createElement('div');
+        tags.className = 'edition-tags';
+        for (const tag of (item.wydanie_tag || '').split(',')) {
+            if (!tag.trim()) continue;
+            const badge = document.createElement('span');
+            badge.className = 'badge badge-city';
+            badge.textContent = tag.trim();
+            tags.append(badge);
+        }
+        if (tags.childElementCount) container.append(tags);
+    }
+
     {% if patterns %}
     function renderEditions(cell, pattern) {
         const grid = document.createElement('div');
@@ -255,26 +296,7 @@
             const number = document.createElement('strong');
             number.textContent = item.wydanie_numer || 'Brak numeru';
             tile.append(number);
-            for (const [label, value] of [
-                ['rok', Number(item.wydanie_rok) ? item.wydanie_rok : '—'],
-                ['nakład', Number(item.wydanie_naklad) === 0 ? '—' : item.wydanie_naklad],
-                ['cenzura', item.cenzura_numer],
-                ['zam.', item.wydanie_zamowienie],
-            ]) {
-                const line = document.createElement('div');
-                line.textContent = `${label}: ${value ?? '—'}`;
-                tile.append(line);
-            }
-            const tags = document.createElement('div');
-            tags.className = 'edition-tags';
-            for (const tag of (item.wydanie_tag || '').split(',')) {
-                if (!tag.trim()) continue;
-                const badge = document.createElement('span');
-                badge.className = 'badge badge-city';
-                badge.textContent = tag.trim();
-                tags.append(badge);
-            }
-            if (tags.childElementCount) tile.append(tags);
+            appendEditionDetails(tile, item);
             grid.append(tile);
         }
         cell.append(grid);
@@ -293,7 +315,9 @@
         const tr = document.createElement('tr');
         {% if not patterns %}
         tr.className = 'clickable-row';
-        tr.onclick = () => window.location = `/view/${encodeURIComponent(p.wydanie_id)}`;
+        tr.onclick = event => {
+            if (!event.target.closest('a')) window.location = `/view/${encodeURIComponent(p.wydanie_id)}`;
+        };
 
         {% endif %}
         tr.innerHTML = `
@@ -304,16 +328,9 @@
                 <div style="font-size:0.9em; color:#555;"></div>
                 <div style="font-size:0.8em;"></div>
             </td>
-            <td>
-                {% if not patterns %}
-                <strong></strong><br>
-                <div style="font-size:0.85em; color:#7f8c8d;"></div>
-                <div style="font-size:0.85em; color:#7f8c8d;"></div>
-                {% endif %}
-            </td>
+            <td class="edition-details"></td>
         `;
         const [number, preview, details, edition] = tr.cells;
-        number.textContent = p.wydawca_wzor_numer;
         const imageId = String(p.awers_id);
         const placeholder = document.createElement('span');
         placeholder.textContent = 'Brak skanu';
@@ -333,12 +350,18 @@
         description.textContent = p.wzor_opis || 'Brak opisu';
         author.textContent = `fot: ${p.autor_nazwa || 'nieznany'}`;
         {% if patterns %}
+        number.textContent = p.wydawca_wzor_numer;
         renderEditions(edition, p);
         {% else %}
-        edition.querySelector('strong').textContent = p.wydanie_numer;
-        const [year, circulation] = edition.querySelectorAll('div');
-        year.textContent = `rok: ${p.wydanie_rok && p.wydanie_rok !== '0' ? p.wydanie_rok : 'nieznany'}`;
-        circulation.textContent = `nakład: ${p.wydanie_naklad || 'nieznany'}`;
+        number.textContent = p.wydanie_numer || 'Brak numeru';
+        if (p.wzor_id != null) {
+            const link = document.createElement('a');
+            link.className = 'pattern-link';
+            link.href = `{{ url_for('patterns') }}?wzor_id=${encodeURIComponent(p.wzor_id)}`;
+            link.textContent = `wzór: ${p.wydawca_wzor_numer}`;
+            edition.append(link);
+        }
+        appendEditionDetails(edition, p, 'nieznany');
         {% endif %}
         tbody.appendChild(tr);
     }

@@ -758,6 +758,12 @@ class CatalogTest(unittest.TestCase):
         result = self.client.get('/api/search?tag=KOLOR&rok=1970&cenzura_id=1').get_json()
         self.assertEqual([row['wydanie_id'] for row in result], [1])
         self.assertEqual(result[0]['wydanie_naklad'], 1000)
+        self.assertEqual(result[0]['cenzura_numer'], 'D1')
+        self.assertEqual(result[0]['wydawca_wzor_numer'], '01-A2')
+        patterns = self.client.get('/api/search', query_string={
+            'group': 'wzor', 'wzor_id': result[0]['wzor_id'],
+        }).get_json()
+        self.assertEqual([row['wydawca_wzor_numer'] for row in patterns], ['01-A2'])
         self.assertEqual(self.client.get('/api/card/2').get_json()['wzor_numer'], 'A2')
         # Aktualizacja starym formatem żądania zachowuje pola dodane później.
         self.assertEqual(self.client.put('/api/card/1', json=self.edit).status_code, 200)
