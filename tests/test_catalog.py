@@ -329,24 +329,26 @@ class CatalogTest(unittest.TestCase):
         self.login('demo-admin')
         data = dict(wydawca_id='ABC', wydawca_key='A', wydawca_nazwa='Nowa seria')
         api = '/api/publishers'
-        for start, end in [(870, 834), (0, 1), ('1.5', ''), ('', -1), ('', 2**63)]:
-            response = self.client.post(api, json=dict(data, wydawca_numer_min=start, wydawca_numer_max=end))
-            self.assertEqual(response.status_code, 400)
-        response = self.client.post(api, json=dict(data, wydawca_numer_min='834', wydawca_numer_max='870'))
+        for invalid in ['870-834', '0', '-1', '1.5', '100000', '1-100000', '1,,3', '1,', '1-',
+                        '5-7-8', '1,1', '1-34,34-36', '45,40-50', '1a', '1 2', 42, [1]]:
+            with self.subTest(invalid=invalid):
+                response = self.client.post(api, json=dict(data, wydawca_wzory_zakres=invalid))
+                self.assertEqual(response.status_code, 400)
+        response = self.client.post(api, json=dict(data, wydawca_wzory_zakres=' 70 - 89, 045,1-34 '))
         self.assertEqual(response.status_code, 201)
         form = self.client.get('/publishers/edit?id=ABC').get_data(as_text=True)
-        for field, value in [('wydawca_numer_min', 834), ('wydawca_numer_max', 870)]:
-            self.assertRegex(form, f'name="{field}"[^>]+value="{value}"')
-        self.assertIn('<td>834-870</td>', self.client.get('/publishers').get_data(as_text=True))
+        self.assertRegex(form, 'name="wydawca_wzory_zakres"[^>]+value="1-34,45,70-89"')
+        self.assertIn('<td>1-34,45,70-89</td>', self.client.get('/publishers').get_data(as_text=True))
+        edit = api + '?id=ABC'
+        self.assertEqual(self.client.put(edit, json=dict(data, wydawca_wzory_zakres='9-3')).status_code, 400)
         page = self.client.get('/kompletnosc?wydawca_id=ABC').get_data(as_text=True)
-        self.assertIn('0 z 37', page)
-        self.assertEqual(page.count('class="missing"'), 37)
-        for start, end, label in [(834, '', 'od 834'), ('', 870, 'do 870'), ('', '', '—')]:
-            result = self.client.put(api + '?id=ABC', json=dict(data, wydawca_numer_min=start, wydawca_numer_max=end))
+        self.assertIn('0 z 55', page)
+        self.assertEqual(page.count('class="missing"'), 55)
+        for value, expected in [('99999', '99999'), ('834-870', '834-870'), ('  ', None)]:
+            result = self.client.put(edit, json=dict(data, wydawca_wzory_zakres=value))
             self.assertEqual(result.status_code, 200)
-            self.assertEqual(result.get_json()['wydawca_numer_min'], start or None)
-            self.assertEqual(result.get_json()['wydawca_numer_max'], end or None)
-            self.assertIn(f'<td>{label}</td>', self.client.get('/publishers?q=ABC').get_data(as_text=True))
+            self.assertEqual(result.get_json()['wydawca_wzory_zakres'], expected)
+            self.assertIn(f'<td>{expected or "—"}</td>', self.client.get('/publishers?q=ABC').get_data(as_text=True))
 
     def test_publisher_management(self):
         data = dict(wydawca_id='007', wydawca_key='P. 07', wydawca_nazwa='Nowa seria',
@@ -574,7 +576,7 @@ class CatalogTest(unittest.TestCase):
     def test_completeness_uses_inclusive_series_limits_and_counts_only_matching_patterns(self):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO wzory (wydawca_id, wzor_numer) VALUES ('1', 834), ('1', 870), ('1', 875)")
-            db.execute('UPDATE wydawcy SET wydawca_numer_min = 834, wydawca_numer_max = 870')
+            db.execute("UPDATE wydawcy SET wydawca_wzory_zakres = '834-870'")
         page = self.client.get('/kompletnosc').get_data(as_text=True)
         self.assertIn('2 z 37', page)
         self.assertIn('<progress value="2" max="37"', page)
@@ -585,20 +587,34 @@ class CatalogTest(unittest.TestCase):
         self.assertNotIn('01-875', page)
         self.assertNotIn('01-13', page)
 
-    def test_completeness_partial_and_single_number_ranges(self):
-        for start, end, expected in [(10, None, '1 z 4'), (None, 5, '1 z 5'), (13, 13, '1 z 1'),
-                                     ('', '', '2 z 13'), (14, None, 'Brak wzorów w podanym zakresie')]:
+    def test_completeness_skips_gaps_between_ranges(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE wydawcy SET wydawca_wzory_zakres = '1-34,45,70-89'")
+            db.execute("INSERT INTO wzory (wydawca_id, wzor_numer) VALUES ('1', 35), ('1', 45), ('1', 89)")
+        page = self.client.get('/kompletnosc').get_data(as_text=True)
+        self.assertIn('4 z 55', page)
+        self.assertEqual(page.count('class="missing"'), 51)
+        cells = page.split('<td')[1:]
+        expected = [*range(1, 35), 45, *range(70, 90)]
+        self.assertEqual(len(cells), len(expected))
+        for number, cell in zip(expected, cells):
+            self.assertIn(f'01-{number}\n', cell)
+
+    def test_completeness_single_empty_and_invalid_ranges(self):
+        for value, expected in [('13', '1 z 1'), ('99999', '0 z 1'), ('', '2 z 13'),
+                                ('   ', '2 z 13'), ('3-1', 'Nieprawidłowy zakres wzorów')]:
             with closing(sqlite3.connect(self.database)) as db, db:
-                db.execute('UPDATE wydawcy SET wydawca_numer_min = ?, wydawca_numer_max = ?', (start, end))
+                db.execute('UPDATE wydawcy SET wydawca_wzory_zakres = ?', (value,))
             self.assertIn(expected, self.client.get('/kompletnosc').get_data(as_text=True))
 
-    def test_completeness_pagination_starts_at_series_minimum(self):
+    def test_completeness_pagination_skips_gaps(self):
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('UPDATE wydawcy SET wydawca_numer_min = 834, wydawca_numer_max = 5834')
+            db.execute("UPDATE wydawcy SET wydawca_wzory_zakres = '834-5833,7000,99998-99999'")
         page = self.client.get('/kompletnosc?page=2').get_data(as_text=True)
-        self.assertIn('0 z 5001', page)
-        self.assertIn('01-5834', page)
-        self.assertEqual(page.count('<td'), 1)
+        self.assertIn('0 z 5003', page)
+        self.assertIn('01-7000', page)
+        self.assertIn('01-99999', page)
+        self.assertEqual(page.count('<td'), 3)
 
     def test_completeness_bounds_large_ranges(self):
         with closing(sqlite3.connect(self.database)) as db, db:

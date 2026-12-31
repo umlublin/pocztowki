@@ -18,8 +18,8 @@
         {% if query %}<a href="{{ url_for('publishers') }}">Pokaż wszystkie</a>{% endif %}
     </form>
     <p>Liczba wyników: {{ publishers|length }}</p>
-    {% macro interval(start, end, separator) -%}
-        {%- if start and end -%}{{ start }}{{ separator }}{{ end }}
+    {% macro years(start, end) -%}
+        {%- if start and end -%}{{ start }}–{{ end }}
         {%- elif start -%}od {{ start }}
         {%- elif end -%}do {{ end }}
         {%- else -%}—{%- endif -%}
@@ -42,8 +42,8 @@
                     <td>{{ p.wydawca_id }}</td>
                     <td>{{ p.wydawca_key }}</td>
                     <td><a href="{{ url_for('index', wydawca_id=p.wydawca_id) }}">{{ p.wydawca_nazwa }}</a> ({{ p.card_count }})</td>
-                    <td>{{ interval(p.wydawca_rok_od, p.wydawca_rok_do, '–') }}</td>
-                    <td>{{ interval(p.wydawca_numer_min, p.wydawca_numer_max, '-') }}</td>
+                    <td>{{ years(p.wydawca_rok_od, p.wydawca_rok_do) }}</td>
+                    <td>{{ p.wydawca_wzory_zakres or '—' }}</td>
                     {% if user.is_admin %}
                     <td>
                         <a href="{{ url_for('edit_publisher', creating=false, id=p.wydawca_id) }}">Edytuj<span class="sr-only"> {{ p.wydawca_nazwa }}</span></a>

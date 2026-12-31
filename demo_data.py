@@ -26,7 +26,7 @@ def create_demo_data(root):
             CREATE TABLE wydawcy (
                 wydawca_id TEXT PRIMARY KEY, wydawca_key TEXT NOT NULL UNIQUE,
                 wydawca_nazwa TEXT NOT NULL UNIQUE, wydawca_rok_od INTEGER, wydawca_rok_do INTEGER,
-                wydawca_numer_min INTEGER, wydawca_numer_max INTEGER
+                wydawca_wzory_zakres TEXT
             );
             CREATE TABLE cenzura (cenzura_id INTEGER PRIMARY KEY, cenzura_numer TEXT, year_from TEXT NOT NULL, year_to TEXT);
             CREATE TABLE wzory (
