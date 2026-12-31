@@ -528,6 +528,37 @@ def edit_publisher(creating):
     return render_template('publisher_edit.html', publisher=publisher, user=user)
 
 
+def parse_pattern_ranges(value):
+    """Zwróć uporządkowane, rozłączne przedziały domknięte numerów wzorów."""
+    if value is None:
+        return []
+    if not isinstance(value, str):
+        raise ValueError('Zakres wzorów podaj jako tekst, np. 1-34,45,70-89.')
+    if not value.strip():
+        return []
+
+    intervals = []
+    for part in value.split(','):
+        match = re.fullmatch(r'([0-9]{1,5})(?:\s*-\s*([0-9]{1,5}))?', part.strip())
+        if not match:
+            raise ValueError('Podaj numery wzorów od 1 do 99999 oddzielone przecinkami, np. 1-34,45,70-89.')
+        start = int(match[1])
+        end = int(match[2] or match[1])
+        if not start or not end:
+            raise ValueError('Numer wzoru musi być większy od zera.')
+        if start > end:
+            raise ValueError(f'Początek zakresu {start}-{end} jest większy niż koniec.')
+        intervals.append((start, end))
+
+    intervals.sort()
+    previous_end = 0
+    for start, end in intervals:
+        if start <= previous_end:
+            raise ValueError(f'Numer wzoru {start} występuje w zakresie więcej niż raz.')
+        previous_end = end
+    return intervals
+
+
 def publisher_values(data):
     if not isinstance(data, dict):
         raise ValueError('Brak danych serii.')
@@ -550,11 +581,10 @@ def publisher_values(data):
     if (values['wydawca_rok_od'] and values['wydawca_rok_do']
             and values['wydawca_rok_od'] > values['wydawca_rok_do']):
         raise ValueError('Rok końcowy nie może być wcześniejszy niż początkowy.')
-    for key in ('wydawca_numer_min', 'wydawca_numer_max'):
-        values[key] = read_integer(data, key, 1, None) if key in data else None
-    if (values['wydawca_numer_min'] and values['wydawca_numer_max']
-            and values['wydawca_numer_min'] > values['wydawca_numer_max']):
-        raise ValueError('Końcowy numer wzoru nie może być mniejszy niż początkowy.')
+    intervals = parse_pattern_ranges(data.get('wydawca_wzory_zakres'))
+    values['wydawca_wzory_zakres'] = ','.join(
+        str(start) if start == end else f'{start}-{end}' for start, end in intervals
+    ) or None
     return values
 
 
@@ -585,23 +615,24 @@ def save_publisher():
                 return jsonify(success=True)
 
             columns = {row['name'] for row in conn.execute('PRAGMA table_info(wydawcy)')}
-            for column in ('wydawca_rok_od', 'wydawca_rok_do', 'wydawca_numer_min', 'wydawca_numer_max'):
+            for column in ('wydawca_rok_od', 'wydawca_rok_do'):
                 if column not in columns:
                     conn.execute(f'ALTER TABLE wydawcy ADD COLUMN {column} INTEGER')
+            if 'wydawca_wzory_zakres' not in columns:
+                conn.execute('ALTER TABLE wydawcy ADD COLUMN wydawca_wzory_zakres TEXT')
             if request.method == 'POST':
                 conn.execute("""
                     INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa,
-                        wydawca_rok_od, wydawca_rok_do, wydawca_numer_min, wydawca_numer_max)
+                        wydawca_rok_od, wydawca_rok_do, wydawca_wzory_zakres)
                     VALUES (:wydawca_id, :wydawca_key, :wydawca_nazwa,
-                        :wydawca_rok_od, :wydawca_rok_do, :wydawca_numer_min, :wydawca_numer_max)
+                        :wydawca_rok_od, :wydawca_rok_do, :wydawca_wzory_zakres)
                 """, values)
             else:
                 conn.execute('PRAGMA defer_foreign_keys = ON')
                 conn.execute("""
                     UPDATE wydawcy SET wydawca_id = :wydawca_id, wydawca_key = :wydawca_key,
                         wydawca_nazwa = :wydawca_nazwa, wydawca_rok_od = :wydawca_rok_od,
-                        wydawca_rok_do = :wydawca_rok_do, wydawca_numer_min = :wydawca_numer_min,
-                        wydawca_numer_max = :wydawca_numer_max
+                        wydawca_rok_do = :wydawca_rok_do, wydawca_wzory_zakres = :wydawca_wzory_zakres
                     WHERE wydawca_id = :old_id
                 """, {**values, 'old_id': old_id})
                 if old_id != values['wydawca_id']:
@@ -820,9 +851,14 @@ def completeness():
     if publisher_id is not None and publisher is None:
         abort(404)
 
-    # Starsze bazy mogą jeszcze nie mieć kolumn zakresu.
-    first = (publisher or {}).get('wydawca_numer_min') or 1
-    last = (publisher or {}).get('wydawca_numer_max') or None
+    try:
+        intervals = parse_pattern_ranges((publisher or {}).get('wydawca_wzory_zakres'))
+    except ValueError as error:
+        return render_template('completeness.html', publishers=publishers, publisher=publisher,
+                               range_error=str(error), user=get_user_data())
+
+    # Przedziały są rozłączne, więc zbiór zawiera najwyżej 99 999 numerów.
+    selected = {n for start, end in intervals for n in range(start, end + 1)}
     patterns = {}
     if publisher:
         rows = db.execute("""
@@ -836,7 +872,7 @@ def completeness():
             number = row['wzor_numer']
             if isinstance(number, str) and re.fullmatch(r'[0-9]{1,19}', number):
                 number = int(number)
-            if not isinstance(number, int) or number < first or (last is not None and number > last):
+            if not isinstance(number, int) or number < 1 or (selected and number not in selected):
                 continue
             # Zachowaj wzór bez skanu, ale preferuj pierwsze wydanie z dostępnym awersem.
             pattern = patterns.setdefault(number, dict(wydanie_id=row['wydanie_id'], awers_id=None))
@@ -844,15 +880,14 @@ def completeness():
             if pattern['awers_id'] is None and scan is not None and (images / f'{scan}.jpg').is_file():
                 pattern.update(wydanie_id=row['wydanie_id'], awers_id=scan)
 
-    if last is None:
-        last = max(patterns, default=0)
-    total = max(0, last - first + 1)
+    total = len(selected) if selected else max(patterns, default=0)
     # Pojedynczy omyłkowo wysoki numer nie powinien generować milionów komórek.
     page_size = 5000
     last_page = max(1, (total + page_size - 1) // page_size)
     page = min(last_page, max(1, request.args.get('page', 1, type=int)))
-    start = first + (page - 1) * page_size
-    numbers = range(start, min(last + 1, start + page_size))
+    offset = (page - 1) * page_size
+    all_numbers = sorted(selected) if selected else range(1, total + 1)
+    numbers = all_numbers[offset:offset + page_size]
     return render_template('completeness.html', publishers=publishers, publisher=publisher,
                            patterns=patterns, total=total, numbers=numbers,
                            page=page, last_page=last_page, user=get_user_data())

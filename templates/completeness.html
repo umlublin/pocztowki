@@ -36,7 +36,9 @@
         </select>
         <noscript><button type="submit">Pokaż</button></noscript>
     </form>
-    {% if total %}
+    {% if range_error %}
+    <p role="alert">Nieprawidłowy zakres wzorów w serii. {{ range_error }}</p>
+    {% elif total %}
     <div class="summary">
         <span>Wzory w katalogu <strong>{{ patterns|length }} z {{ total }}</strong></span>
         <progress value="{{ patterns|length }}" max="{{ total }}" aria-label="Kompletność serii"></progress>
@@ -87,7 +89,6 @@
         </table>
     </div>
     {{ pagination() }}
-    {% elif publisher.wydawca_numer_min %}<p>Brak wzorów w podanym zakresie.</p>
     {% else %}<p>W tej serii nie ma jeszcze wzorów.</p>{% endif %}
     {% else %}<p>W katalogu nie ma jeszcze serii.</p>{% endif %}
 </main>
