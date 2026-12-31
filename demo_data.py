@@ -38,7 +38,7 @@ def create_demo_data(root):
                 wydanie_id INTEGER PRIMARY KEY, wzor_id INTEGER REFERENCES wzory,
                 wydanie_numer TEXT, wydanie_rok INTEGER, wydanie_naklad INTEGER,
                 wydanie_tag TEXT, wydanie_cenzura TEXT, cenzura_id INTEGER REFERENCES cenzura,
-                wydanie_zamowienie TEXT, awers_id INTEGER, rewers_id INTEGER
+                wydanie_zamowienie TEXT, wydanie_markdown TEXT, awers_id INTEGER, rewers_id INTEGER
             );
             INSERT INTO miasta (miasto_id, miasto_nazwa, "default") VALUES (1, 'Lublin', TRUE), (2, 'Kraków', FALSE);
             INSERT INTO autorzy (autor_id, autor_nazwa) VALUES (1, 'Jan Kowalski'), (2, 'Anna Nowak');

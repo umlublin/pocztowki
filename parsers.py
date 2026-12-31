@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 
 
 def parse_kilo(text):
@@ -55,3 +56,61 @@ def parse_postcard_meta(text: str) -> dict:
       result["miasto"] = value
 
   return result
+
+
+SCAN_FILENAME = re.compile(
+    r'(?P<prefix>.*?(?<![0-9])(?P<number>[0-9]{1,19}))\s+(?P<metadata>.+)\.jpg', re.IGNORECASE
+)
+
+
+@dataclass
+class ScanPair:
+    prefix: str
+    front: object
+    reverse: object
+    description: str
+    metadata: dict
+    markdown: object = None
+
+
+def pair_scans(files, filename, max_value):
+    """Wspólne reguły dla plików lokalnych i plików przesłanych do API."""
+    scans = {}
+    descriptions = {}
+    for file in files:
+        name = filename(file) or ''
+        if name.lower().endswith('.md'):
+            key = name[:-3].casefold()
+            if key in descriptions:
+                raise ValueError(f'Powtarza się plik opisu: {name}.')
+            descriptions[key] = file
+            continue
+        match = SCAN_FILENAME.fullmatch(name)
+        if not match or not match['metadata'].strip():
+            raise ValueError(f'Nieprawidłowa nazwa pliku: {name}.')
+        number = int(match['number'])
+        if number in scans:
+            raise ValueError(f'Powtarza się numer skanu {number}.')
+        scans[number] = (match['prefix'], file, match['metadata'].strip())
+
+    if not scans or len(scans) % 2:
+        raise ValueError('Upuść pary plików JPG: po jednym awersie i rewersie.')
+    ordered = [scans[number] for number in sorted(scans)]
+    pairs = []
+    for (prefix, front, description), (back_prefix, reverse, text) in zip(ordered[::2], ordered[1::2]):
+        matches = [descriptions.pop(key) for key in (prefix.casefold(), back_prefix.casefold())
+                   if key in descriptions]
+        if len(matches) > 1:
+            raise ValueError(f'Wybierz tylko jeden opis Markdown dla pary {prefix} i {back_prefix}.')
+        try:
+            metadata = parse_postcard_meta(text)
+            number = int(metadata['wzor_numer'])
+        except (IndexError, ValueError, TypeError):
+            raise ValueError(f'Nieprawidłowe dane rewersu: {filename(reverse)}.') from None
+        if max(metadata['wydanie_naklad'], number) > max_value:
+            raise ValueError(f'Za duża wartość liczbowa w nazwie: {filename(reverse)}.')
+        pairs.append(ScanPair(prefix, front, reverse, description, metadata, matches[0] if matches else None))
+    if descriptions:
+        unmatched = next(iter(descriptions.values()))
+        raise ValueError(f'Brak skanu o prefiksie pasującym do pliku {filename(unmatched)}.')
+    return pairs

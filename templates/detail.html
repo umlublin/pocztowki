@@ -35,6 +35,23 @@
         .btn-edit-toggle { background: #f39c12; color: white; border:none; border-radius:4px; padding: 5px 10px; cursor: pointer; font-size: 0.9em;}
         .btn-save { background: #27ae60; color: white; border:none; padding: 10px 20px; border-radius: 4px; cursor: pointer; margin-right: 10px; }
         .btn-cancel { background: #95a5a6; color: white; border:none; padding: 10px 20px; border-radius: 4px; cursor: pointer; }
+
+        #editionDescription, #editionEditor {
+            border-top: 1px solid #dce5e9; margin-top: 20px; padding-top: 20px;
+        }
+        .markdown { line-height: 1.65; overflow-wrap: anywhere; color: #293d4d; }
+        .markdown > :first-child { margin-top: 0; }
+        .markdown > :last-child { margin-bottom: 0; }
+        .markdown :is(h1, h2, h3, h4) { line-height: 1.3; margin: 1.4em 0 .5em; color: #20384c; }
+        .markdown h1 { font-size: 1.5rem; }
+        .markdown h2 { font-size: 1.25rem; }
+        .markdown h3 { font-size: 1.1rem; }
+        .markdown blockquote { margin: 1em 0; padding: 1px 18px; border-left: 3px solid #12695f; background: #f4f8f7; }
+        .markdown a { color: #12695f; text-decoration: underline; }
+        .markdown pre, .markdown table { display: block; overflow-x: auto; }
+        .markdown table { border-collapse: collapse; }
+        .markdown th, .markdown td { padding: .3em .6em; border: 1px solid #dce5e9; }
+        .markdown th, .markdown code { background: #f4f7f6; }
     </style>
 </head>
 <body>
@@ -138,15 +155,13 @@
                         <div id="editTags" class="checkbox-group"></div>
                     </div>
 
-                    <div style="margin-top:20px;">
-                        <button type="button" class="btn-save" onclick="saveChanges()">Zapisz </button>
-                        <button type="button" class="btn-cancel" onclick="toggleEditMode(false)">Anuluj</button>
-                    </div>
                 </form>
             </div>
 
         </div>
     </div>
+    <article id="editionDescription" class="markdown" aria-label="Opis wydania" hidden></article>
+    {% if user.is_admin %}{% include 'markdown_editor.html' %}{% endif %}
 </div>
 
 <div id="loading" style="text-align:center; padding:50px;">Ładowanie danych pocztówki...</div>
@@ -271,7 +286,12 @@
         }
     }
 
+    const editionDescription = document.getElementById('editionDescription');
+
     function renderViewMode(p) {
+        // Wstawiamy wyłącznie wynik bezpiecznego renderowania na serwerze.
+        editionDescription.innerHTML = p.wydanie_markdown_html || '';
+        editionDescription.hidden = !p.wydanie_markdown_html;
         document.getElementById('cityName').textContent = p.miasto_nazwa || "Nieznane miasto";
         document.getElementById('opisWzoru').textContent = p.wzor_opis || "Brak opisu";
         document.getElementById('wzorFull').textContent = p.wydanie_numer;
@@ -355,11 +375,16 @@
                 return;
             }
             prepareEditForm();
+            showMarkdownInput();
+            editor.hidden = false;
+            editionDescription.hidden = true;
             viewDiv.style.display = 'none';
             editDiv.style.display = 'block';
             btnEdit.textContent = "Anuluj edycję (Esc)";
             btnEdit.style.background = "#95a5a6";
         } else {
+            editor.hidden = true;
+            editionDescription.hidden = !currentCardData?.wydanie_markdown_html;
             viewDiv.style.display = 'block';
             editDiv.style.display = 'none';
             btnEdit.textContent = "Edytuj (E)";
@@ -368,6 +393,7 @@
     }
 
     const additionalEditFields = {
+        wydanie_markdown: 'editMarkdown',
         wzor_numer: 'editWzorNumer',
         wydanie_naklad: 'editNaklad',
         wydanie_cenzura: 'editCenzuraOpis',

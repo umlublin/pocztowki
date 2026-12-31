@@ -5,3 +5,4 @@ requests>=2.27.1
 waitress
 pillow
 sqlite-web
+markdown-it-py>=4.0,<5
