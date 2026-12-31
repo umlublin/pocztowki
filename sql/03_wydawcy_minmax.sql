@@ -12,8 +12,7 @@ CREATE TABLE wydawcy (
     wydawca_key       TEXT (10),
     wydawca_rok_od    INTEGER,
     wydawca_rok_do    INTEGER,
-    wydawca_numer_min INTEGER,
-    wydawca_numer_max INTEGER
+    wydawca_wzory_zakres TEXT
 );
 
 INSERT INTO wydawcy (
@@ -26,8 +25,7 @@ INSERT INTO wydawcy (
                     SELECT wydawca_id,
                            wydawca_nazwa,
                            wydawca_key,
-                           wydawca_rok_od,
-                           wydawca_rok_do
+                           wydawca_wzory_zakres,
                       FROM sqlitestudio_temp_table;
 
 DROP TABLE sqlitestudio_temp_table;
