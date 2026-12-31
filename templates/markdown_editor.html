@@ -1,0 +1,101 @@
+<section id="editionEditor" hidden>
+    <div class="editor-heading">
+        <label for="editMarkdown">Opis wydania (Markdown)</label>
+        <button type="button" id="togglePreview" aria-controls="markdownPreview">Podgląd</button>
+    </div>
+    <div id="markdownTools" role="group" aria-label="Formatowanie opisu">
+        <button type="button" data-block="## ">Nagłówek</button>
+        <button type="button" data-wrap="**"><strong>Pogrubienie</strong></button>
+        <button type="button" data-wrap="*"><em>Kursywa</em></button>
+        <button type="button" data-block="- ">Lista</button>
+        <button type="button" data-block="&gt; ">Cytat</button>
+        <button type="button" data-wrap="[">Link</button>
+    </div>
+    <textarea id="editMarkdown" form="editForm" rows="12" placeholder="Wpisz lub wklej treść opisu…"></textarea>
+    <div id="markdownPreview" class="markdown" hidden></div>
+
+    <button type="button" class="btn-save" onclick="saveChanges()">Zapisz</button>
+    <button type="button" class="btn-cancel" onclick="toggleEditMode(false)">Anuluj</button>
+</section>
+<style>
+    .editor-heading, #markdownTools:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; align-items:center }
+    .editor-heading { justify-content:space-between; color:#20384c; font-weight:bold; margin-bottom:10px }
+    #markdownTools button, #togglePreview {
+        border:1px solid #becdd6; background:#f6f9fa; color:#20384c; border-radius:4px;
+        padding:6px 10px; cursor:pointer; font-size:14px;
+    }
+    #markdownTools button:hover, #togglePreview:hover { background:#e2eeef }
+    #editMarkdown, #markdownPreview {
+        width:100%; box-sizing:border-box; border:1px solid #becdd6; border-radius:4px;
+        padding:12px; margin:8px 0 16px;
+    }
+    #editMarkdown { font:15px/1.5 monospace; resize:vertical }
+</style>
+<script>
+    const editor = document.getElementById('editionEditor');
+    const markdownInput = document.getElementById('editMarkdown');
+    const tools = document.getElementById('markdownTools');
+    const preview = document.getElementById('markdownPreview');
+    const previewButton = document.getElementById('togglePreview');
+
+    tools.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const {block, wrap} = button.dataset;
+        let start = markdownInput.selectionStart;
+        const end = markdownInput.selectionEnd;
+        const selected = markdownInput.value.slice(start, end);
+        let replacement;
+        if (block) {
+            start = markdownInput.value.slice(0, start).lastIndexOf('\n') + 1;
+            replacement = markdownInput.value.slice(start, end).replace(/^(?!$)/gm, block);
+            if (!replacement) replacement = block;
+        } else {
+            const text = selected || 'tekst';
+            replacement = wrap === '[' ? `[${text}](https://)` : wrap + text + wrap;
+        }
+        markdownInput.setRangeText(replacement, start, end, 'end');
+        markdownInput.focus();
+        if (wrap === '[') {
+            const urlEnd = start + replacement.length - 1;
+            markdownInput.setSelectionRange(urlEnd - 'https://'.length, urlEnd);
+        } else if (wrap) {
+            markdownInput.setSelectionRange(start + wrap.length, start + replacement.length - wrap.length);
+        }
+    });
+
+    function showMarkdownInput() {
+        preview.hidden = true;
+        preview.replaceChildren();
+        tools.hidden = markdownInput.hidden = false;
+        previewButton.textContent = 'Podgląd';
+    }
+
+    previewButton.onclick = async () => {
+        if (!preview.hidden) {
+            showMarkdownInput();
+            markdownInput.focus();
+            return;
+        }
+        const card = currentCardData;
+        const text = markdownInput.value;
+        previewButton.disabled = true;
+        try {
+            const response = await fetch('/api/markdown/preview', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(text)
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error);
+            if (!isEditMode || card !== currentCardData || text !== markdownInput.value) return;
+            preview.innerHTML = result.html;
+            if (!result.html) preview.textContent = 'Brak opisu.';
+            tools.hidden = markdownInput.hidden = true;
+            preview.hidden = false;
+            previewButton.textContent = 'Wróć do edycji';
+        } catch (error) {
+            alert(error.message || 'Nie udało się wyświetlić podglądu.');
+        } finally {
+            previewButton.disabled = false;
+        }
+    };
+</script>

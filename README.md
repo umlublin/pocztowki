@@ -101,6 +101,25 @@ Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, t
 
 Lista pozwala filtrować po roku, numerze cenzury i pełnej nazwie tagu. Wielkość liter w tagu nie ma znaczenia. Aby dodać tag do wyszukiwarki i formularza edycji, dopisz go do listy `AVAILABLE_TAGS` w pliku `server.py` i uruchom aplikację ponownie.
 
+### Opis wydania w Markdown
+
+Na stronie „Pocztówki” lub „Wzory” administrator może przeciągnąć plik `.md` razem z parą skanów. Przykład dla serii o ID `STENG` przy ustawionej domyślnej miejscowości
+
+```text
+st1001.md
+st1001 Deutches Haus.jpg
+st1002 STENG-87414-gM1 %1942.jpg
+```
+
+Opis z `st1001.md` trafi do `wydanie.wydanie_markdown` wydania `STENG-87414-gM1` z 1942 r. Tekst z nazwy awersu nadal służy jako opis nowego wzoru.
+
+- Plik Markdown jest opcjonalny. Nazwa bez `.md` musi odpowiadać całemu prefiksowi awersu lub rewersu, włącznie z zerami wiodącymi. Wielkość liter nie ma znaczenia. W tym przykładzie można użyć też nazwy `st1002.md`.
+- Na parę przypada najwyżej jeden opis (UTF-8, również z BOM, do 1 MiB). Brak pasującego skanu lub dwa opisy tej samej pary powodują błąd. Serwer wycofuje całą paczkę przy błędzie importu.
+- W API przekaż plik jako kolejne pole `files`. Skrypt `local_import.py` dołącza pasujący plik z katalogu skanów. Ponowny import duplikatu zachowuje dotychczasowy opis.
+- Opis jest publiczny i widoczny pod skanami i danymi wydania. W trybie „Edytuj” administrator może wpisać lub wkleić Markdown, skorzystać z przycisków formatowania i podglądu, a następnie zapisać zmiany. Wyczyszczenie pola usuwa opis wyłącznie z tego wydania. Surowy HTML jest wyświetlany jako tekst, obrazy z Markdown nie są pobierane.
+
+Przed uruchomieniem zaktualizuj zależności przez `.venv/bin/pip install -r requirements.txt`. W starszej bazie aplikacja doda brakującą kolumnę `wydanie_markdown TEXT` w transakcji przy pierwszym imporcie lub zapisie tego pola. Skrypt `sql/04_wydanie_markdown.sql` pozwala dodać tę kolumnę ręcznie przed wdrożeniem, jeśli jeszcze jej nie ma.
+
 ### Automatyczny import pocztówek
 
 Po zalogowaniu jako administrator wybierz **Moje konto → Tokeny importu** i podaj nazwę integracji. Skopiuj token od razu do magazynu sekretów. W skrypcie udostępnij go jako zmienną środowiskową `POCZTOWKI_TOKEN`. Ustaw `MY_URL` na adres aplikacji z HTTPS bez ukośnika na końcu.

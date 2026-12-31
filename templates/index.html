@@ -213,7 +213,7 @@
     </header>
 
     {% if user.is_admin %}
-    <p>Przeciągnij na tę stronę pary plików JPG, aby dodać pocztówki.</p>
+    <p>Przeciągnij pary skanów JPG. Możesz dołączyć opis .md z prefiksem awersu lub rewersu, np. <code>st1001.md</code>.</p>
     <p id="importStatus" role="status"></p>
     {% endif %}
 
@@ -564,8 +564,9 @@
         if (!files.length) return;
         event.preventDefault();
         if (importing) return;
-        if (files.length % 2 || files.some(file => !/\.jpg$/i.test(file.name))) {
-            importStatus.textContent = 'Upuść pary plików JPG: po jednym awersie i rewersie.';
+        const scans = files.filter(file => /\.jpg$/i.test(file.name));
+        if (!scans.length || scans.length % 2 || files.some(file => !/\.(jpg|md)$/i.test(file.name))) {
+            importStatus.textContent = 'Upuść pary skanów JPG i opcjonalnie pliki opisów .md.';
             return;
         }
         const body = new FormData();

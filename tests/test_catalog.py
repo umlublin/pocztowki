@@ -376,6 +376,105 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(sibling['wzor_opis'], 'Fragment parku')
         self.assertEqual(sibling['awers_id'], 14)
 
+    def test_import_markdown_matches_either_scan_in_mixed_batch(self):
+        self.login('demo-admin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO wydawcy (wydawca_id, wydawca_key, wydawca_nazwa) VALUES ('STENG', 'ST', 'Stengel')")
+        text = '## Transkrypcja\n\n> Droga Elżuniu  \n> Pozdrowienia z Lublina!\n'
+        jpg = (self.images / '1.jpg').read_bytes()
+        files = [
+            (io.BytesIO(text.encode('utf-8-sig')), 'st1001.md'),
+            (io.BytesIO(jpg), 'st1006 STENG-87414-gM1 %1944.jpg'),
+            (io.BytesIO(jpg), 'st1001 Deutches Haus.jpg'),
+            (io.BytesIO(jpg), 'st1004 STENG-87414-gM1 %1943.jpg'),
+            (io.BytesIO(jpg), 'st1002 STENG-87414-gM1 %1942.jpg'),
+            (io.BytesIO(jpg), 'st1005 Teatr.jpg'),
+            (io.BytesIO(b'**Drugi opis**'), 'ST1004.MD'),
+            (io.BytesIO(jpg), 'st1003 Rynek.jpg'),
+        ]
+        response = self.client.post('/api/cards/import', data={'files': files})
+        self.assertEqual(response.status_code, 201, response.get_json())
+        first, second, third = [self.client.get(f'/api/card/{i}').get_json() for i in response.json['wydania']]
+        self.assertEqual([card['wydanie_markdown'] for card in (first, second, third)],
+                         [text, '**Drugi opis**', None])
+        self.assertEqual(first['wzor_opis'], 'Deutches Haus')
+        self.assertEqual(first['wzor_id'], second['wzor_id'])
+        self.assertEqual(first['wydanie_rok'], 1942)
+        self.assertIn('<blockquote>', first['wydanie_markdown_html'])
+        self.assertIn('<br', first['wydanie_markdown_html'])
+        self.assertEqual(third['wydanie_markdown_html'], '')
+        self.assertEqual(len(list(self.images.glob('*.jpg'))), 8)
+        retry = self.client.post('/api/cards/import', data={'files': [
+            (io.BytesIO(jpg), 'st1001 Deutches Haus.jpg'),
+            (io.BytesIO(jpg), 'st1002 STENG-87414-gM1 %1942.jpg'),
+            (io.BytesIO(b'Nie nadpisuj'), 'st1001.md'),
+        ]})
+        self.assertEqual(retry.json['warnings'][0]['wydanie_id'], first['wydanie_id'])
+        self.assertEqual(self.client.get(f"/api/card/{first['wydanie_id']}").json['wydanie_markdown'], text)
+
+    def test_invalid_markdown_import_does_not_save_partial_batch(self):
+        self.login('demo-admin')
+        for descriptions in (
+            [('st10.md', b'Brak dopasowania')],
+            [('st1001.md', b'X'), ('ST1001.MD', b'Y')],
+            [('st1001.md', b'X'), ('st1002.md', b'Y')],
+            [('st1004.md', b'\xff')],
+            [('st1004.md', b'\xef\xbb\xbf' + b'A' * server.MARKDOWN_LIMIT)],
+        ):
+            with self.subTest(names=[name for name, _ in descriptions]):
+                files = [(io.BytesIO(b'jpg'), name) for name in (
+                    'st1001 A.jpg', 'st1002 1-17.jpg', 'st1003 B.jpg', 'st1004 1-18.jpg')]
+                files.extend((io.BytesIO(content), name) for name, content in descriptions)
+                result = self.client.post('/api/cards/import', data={'files': files})
+                self.assertEqual(result.status_code, 400, result.get_json())
+                self.assertEqual(len(list(self.images.glob('*.jpg'))), 2)
+                self.assertEqual(self.client.get('/api/card/13').status_code, 404)
+
+    def test_edit_and_preview_markdown_are_safe_and_scoped_to_edition(self):
+        text = ('# Rok 1942\n\n**Lublin** [źródło](https://example.org)\n\n'
+                '<script>alert(1)</script> [link](javascript:alert(1)) ![obraz](https://example.org/1.jpg)')
+        data = {**self.edit, 'wydanie_markdown': text}
+        self.assertEqual(self.client.put('/api/card/1', json=data).status_code, 403)
+        self.assertEqual(self.client.post('/api/markdown/preview', json=text).status_code, 403)
+        self.login('demo-admin')
+        preview = self.client.post('/api/markdown/preview', json=text).json['html']
+        self.assertIn('<h1>Rok 1942</h1>', preview)
+        self.assertIn('<strong>Lublin</strong>', preview)
+        self.assertIn('href="https://example.org"', preview)
+        for tag in ('<script', 'href="javascript:', '<img'):
+            self.assertNotIn(tag, preview)
+        self.assertIsNone(self.client.get('/api/card/1').json['wydanie_markdown'])
+        self.assertEqual(self.client.put('/api/card/1', json=data).status_code, 200)
+        self.assertEqual(self.client.put('/api/card/1', json=self.edit).status_code, 200)
+        public = server.app.test_client().get('/api/card/1').json
+        self.assertEqual(public['wydanie_markdown'], text)
+        self.assertEqual(public['wydanie_markdown_html'], preview)
+        self.assertIsNone(self.client.get('/api/card/2').json['wydanie_markdown'])
+        self.assertEqual(self.client.put('/api/card/1', json={**self.edit, 'wydanie_markdown': []}).status_code, 400)
+        self.assertEqual(self.client.put('/api/card/1', json={**self.edit, 'wydanie_markdown': ''}).status_code, 200)
+        self.assertIsNone(self.client.get('/api/card/1').json['wydanie_markdown'])
+
+    def test_markdown_upgrade_for_existing_database(self):
+        self.login('demo-admin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('ALTER TABLE wydanie RENAME COLUMN wydanie_markdown TO legacy_column')
+        self.assertEqual(self.client.get('/api/card/1').json['wydanie_markdown_html'], '')
+        data = {**self.edit, 'wydanie_markdown': 'Opis w starej bazie'}
+        self.assertEqual(self.client.put('/api/card/1', json=data).status_code, 200)
+        self.assertEqual(self.post_scans('p1 Teatr.jpg', 'p2 1-233.jpg').status_code, 201)
+        self.assertEqual(self.client.get('/api/card/1').json['wydanie_markdown'], data['wydanie_markdown'])
+
+    def test_local_import_sends_markdown_only_with_matching_pair(self):
+        with TemporaryDirectory() as folder, patch.object(local_import, 'IMPORT_PATH', folder), \
+                patch.object(local_import.requests, 'post') as post, patch('sys.stdout', new_callable=io.StringIO):
+            for name in ('st9 Opis.JPG', 'st10 1-3.jpg', 'st11 Inny.jpg', 'st12 1-4.jpg', 'st10.md'):
+                (Path(folder) / name).write_bytes(b'test')
+            post.return_value.status_code = 201
+            post.return_value.json.return_value = {'wydania': [42]}
+            local_import.import_scans(folder)
+            self.assertEqual([[file[0] for _, file in call.kwargs['files']] for call in post.call_args_list],
+                             [['st9 Opis.JPG', 'st10 1-3.jpg', 'st10.md'], ['st11 Inny.jpg', 'st12 1-4.jpg']])
+
     def test_import_skips_existing_and_same_batch_duplicates_without_saving_scans(self):
         self.login('demo-admin')
         with closing(sqlite3.connect(self.database)) as db, db:

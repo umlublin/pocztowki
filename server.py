@@ -16,7 +16,8 @@ from threading import Lock
 from time import time_ns
 from waitress import serve
 from dotenv import find_dotenv, load_dotenv
-from parsers import parse_postcard_meta
+from markdown_it import MarkdownIt
+from parsers import pair_scans
 
 ENV_FILE = find_dotenv()
 if ENV_FILE:
@@ -509,6 +510,37 @@ def delete_duplicate_edition(wydanie_id):
         return jsonify(error='Nie udało się usunąć duplikatu.'), 500
 
 
+# Wstawiamy do widoku tylko HTML wygenerowany przez parser. Wyłączamy surowy
+# HTML i zewnętrzne obrazy, zachowujemy domyślną walidację adresów odnośników.
+markdown = MarkdownIt('commonmark', {'html': False}).disable('image').enable(['table', 'strikethrough'])
+MARKDOWN_LIMIT = 1024 * 1024
+
+
+def validate_markdown(text):
+    if not isinstance(text, str) or '\x00' in text:
+        raise ValueError('Opis Markdown musi być tekstem.')
+    if len(text.encode('utf-8')) > MARKDOWN_LIMIT:
+        raise ValueError('Opis Markdown nie może przekraczać 1 MiB.')
+    return text
+
+
+def ensure_markdown_column(conn):
+    # Wywoływane w transakcji zapisu, również dla baz sprzed dodania opisów.
+    if not any(row['name'] == 'wydanie_markdown' for row in conn.execute('PRAGMA table_info(wydanie)')):
+        conn.execute('ALTER TABLE wydanie ADD COLUMN wydanie_markdown TEXT')
+
+
+@app.route('/api/markdown/preview', methods=['POST'])
+def preview_markdown():
+    if not get_user_data().get('is_admin'):
+        return jsonify(error='Podgląd wymaga uprawnień administratora.'), 403
+    try:
+        text = validate_markdown(request.get_json(silent=True))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(html=markdown.render(text))
+
+
 @app.route('/api/card/<int:wydanie_id>')
 def api_card_detail(wydanie_id):
     conn = get_db()
@@ -543,7 +575,9 @@ def api_card_detail(wydanie_id):
     if row is None:
         return jsonify({'error': 'Pocztówka nie istnieje'}), 404
 
-    return jsonify(dict_from_row(row))
+    card = dict_from_row(row)
+    card['wydanie_markdown_html'] = markdown.render(card.get('wydanie_markdown') or '')
+    return jsonify(card)
 
 
 def read_integer(data, field, minimum, empty_value):
@@ -1116,6 +1150,8 @@ def api_card_update(wydanie_id):
         year = read_integer(data, 'wydanie_rok', 0, 0)
         edition_values = {field: data[field] for field in ('wydanie_numer', 'wydanie_tag')}
         edition_values['wydanie_rok'] = year
+        if 'wydanie_markdown' in data:
+            edition_values['wydanie_markdown'] = validate_markdown(data['wydanie_markdown']) or None
         if 'wydanie_naklad' in data:
             edition_values['wydanie_naklad'] = read_integer(data, 'wydanie_naklad', 0, None)
         if 'wydanie_cenzura' in data:
@@ -1154,6 +1190,8 @@ def api_card_update(wydanie_id):
 
         if 'cenzura_id' in references:
             edition_values['cenzura_id'] = references.pop('cenzura_id')
+        if 'wydanie_markdown' in edition_values:
+            ensure_markdown_column(conn)
         edition_assignments = ', '.join(f'{column} = ?' for column in edition_values)
         conn.execute(f'UPDATE wydanie SET {edition_assignments} WHERE wydanie_id = ?',
                      (*edition_values.values(), wydanie_id))
@@ -1177,34 +1215,18 @@ def api_card_update(wydanie_id):
         if conn is not None and conn.in_transaction:
             conn.rollback()
 
-SCAN_FILENAME = re.compile(r'.*?(?<![0-9])(?P<number>[0-9]{1,19})\s+(?P<metadata>.+)\.jpg', re.IGNORECASE)
 
-def read_postcard_scans(files):
-    if not files or len(files) % 2:
-        raise ValueError('Upuść pary plików JPG: po jednym awersie i rewersie.')
-    scans = []
-    numbers = set()
-    for file in files:
-        match = SCAN_FILENAME.fullmatch(file.filename or '')
-        if not match or not match['metadata'].strip():
-            raise ValueError(f'Nieprawidłowa nazwa pliku: {file.filename}.')
-        number = int(match['number'])
-        if number in numbers:
-            raise ValueError(f'Powtarza się numer skanu {number}.')
-        numbers.add(number)
-        scans.append((number, file, match['metadata'].strip()))
-    #0 - name, 1- filename, 2 - metadata
-    scans.sort(key=lambda scan: scan[0])
-    pairs = []
-    for front, reverse in zip(scans[::2], scans[1::2]):
-        metadata = parse_postcard_meta(reverse[2])
-        if not metadata or not metadata['wydanie_numer'].strip():
-            raise ValueError(f'Nieprawidłowe dane rewersu: {reverse[1].name}.')
-        if max(int(metadata['wydanie_naklad']), int(metadata['wzor_numer'])) > SQLITE_MAX_INTEGER:
-            raise ValueError(f'Za duża wartość liczbowa w nazwie: {reverse[1].name}.')
-        #             front_filename, reverse_filename, description, metadata)
-        pairs.append((front[1], reverse[1], front[2], metadata))
-    return pairs
+def read_markdown(file):
+    if file is None:
+        return None
+    raw = file.read(MARKDOWN_LIMIT + 1)
+    if len(raw) > MARKDOWN_LIMIT:
+        raise ValueError(f'Plik {file.filename} przekracza 1 MiB.')
+    try:
+        return validate_markdown(raw.decode('utf-8-sig')) or None
+    except UnicodeDecodeError:
+        raise ValueError(f'Zapisz plik {file.filename} w kodowaniu UTF-8.') from None
+
 
 def import_reference(rows, field, value, label):
     identifiers = [row[0] for row in rows
@@ -1295,7 +1317,7 @@ def import_cards():
         return jsonify({'error': 'Import wymaga uprawnień administratora.'}), 403
 
     try:
-        pairs = read_postcard_scans(request.files.getlist('files'))
+        pairs = pair_scans(request.files.getlist('files'), lambda file: file.filename, SQLITE_MAX_INTEGER)
         conn = get_db()
         image_folder = Path(IMAGE_FOLDER)
         image_folder.mkdir(parents=True, exist_ok=True)
@@ -1316,7 +1338,9 @@ def import_cards():
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
 
-                for front, reverse, description, metadata in pairs:
+                ensure_markdown_column(conn)
+                for pair in pairs:
+                    front, reverse, metadata = pair.front, pair.reverse, pair.metadata
                     existing = find_duplicate_edition(conn, metadata)
                     if existing is not None:
                         warnings.append({
@@ -1357,13 +1381,15 @@ def import_cards():
                     ).fetchone()
                     pattern_id = pattern['wzor_id'] if pattern else conn.execute(
                         'INSERT INTO wzory (wydawca_id, wzor_numer, autor_id, miasto_id, wzor_opis) '
-                        'VALUES (?, ?, ?, ?, ?)', (publisher, number, author, town, description),
+                        'VALUES (?, ?, ?, ?, ?)', (publisher, number, author, town, pair.description),
                     ).lastrowid
                     edition = conn.execute(
                         'INSERT INTO wydanie (wzor_id, cenzura_id, wydanie_naklad, awers_id, rewers_id, '
-                        'wydanie_numer, wydanie_rok, wydanie_cenzura, wydanie_zamowienie, wydanie_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'wydanie_numer, wydanie_rok, wydanie_cenzura, wydanie_zamowienie, wydanie_tag, '
+                        'wydanie_markdown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         (pattern_id, censor, print_run, next_id, next_id + 1, metadata['wydanie_numer'],
-                         metadata['wydanie_rok'], metadata['wydanie_cenzura'], metadata['wydanie_zamowienie'], ",".join(metadata['wydanie_tag'])),
+                         metadata['wydanie_rok'], metadata['wydanie_cenzura'], metadata['wydanie_zamowienie'],
+                         ",".join(metadata['wydanie_tag']), read_markdown(pair.markdown)),
                     )
                     editions.append(edition.lastrowid)
                     for file in (front, reverse):
