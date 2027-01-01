@@ -26,6 +26,12 @@ Katalog będzie dostępny pod `http://localhost:5000`. Skrypt tworzy przykładow
 
 Miniatury w `images/thumbnails/` są odtwarzalne. Aplikacja używa osobnej wersji miniatury po zmianie pliku źródłowego. Starsze wersje można usunąć podczas postoju aplikacji.
 
+## Moje konto
+
+Po zalogowaniu kliknij swój login w menu „Moje konto”, aby otworzyć własny profil (`/profile`). Zobaczysz rolę w katalogu, dostawcę tożsamości i pola przekazane przez Auth0 przy ostatnim logowaniu (`openid profile email`). Nazwy pól są widoczne również w oryginale. Zakres danych zależy od dostawcy i konfiguracji Auth0.
+
+Aplikacja rozpoznaje Google i Facebook na podstawie danych logowania, np. prefiksu `google-oauth2|` lub `facebook|` w polu `sub`. Jeśli nie może ustalić dostawcy, pokazuje „Nieustalony”. Profil jest dostępny wyłącznie w sesji właściciela. Aplikacja pomija tokeny logowania przy zapisie nowej sesji i przy wyświetlaniu starszych sesji.
+
 ## Eksport schematu aktualnej bazy
 
 Z katalogu repozytorium uruchom na maszynie mającej dostęp do właściwej bazy:
