@@ -29,3 +29,6 @@ CREATE TABLE wzory (wzor_id INTEGER PRIMARY KEY AUTOINCREMENT, wydawca_id TEXT (
 CREATE INDEX wydanie_zrodlo_idx ON wydanie(zrodlo_id, wzor_id);
 
 CREATE INDEX wydanie_wzor_idx ON wydanie(wzor_id);
+
+-- Tabela wzor_geometria, kolumny POINT i POLYGON oraz indeksy przestrzenne
+-- powstają przy pierwszym użyciu mapy w map_data.create_map_schema (mod_spatialite).

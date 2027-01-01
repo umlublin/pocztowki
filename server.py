@@ -17,6 +17,7 @@ from time import time_ns
 from waitress import serve
 from dotenv import find_dotenv, load_dotenv
 from markdown_it import MarkdownIt
+import map_data
 from accounts import account_access, can_edit, can_edit_pattern, register_user
 from identity import identity_provider, profile_data, profile_fields
 from parsers import pair_scans
@@ -1693,6 +1694,78 @@ def import_cards():
     except (sqlite3.Error, OSError):
         app.logger.exception('Nie udało się zaimportować pocztówek')
         return jsonify({'error': 'Nie udało się zapisać importu.'}), 500
+
+
+@app.route('/mapa')
+def pattern_map():
+    return render_template('map.html', user=get_user_data())
+
+
+@app.errorhandler(map_data.SpatialiteUnavailable)
+def missing_spatialite(error):
+    app.logger.error('Brak modułu SpatiaLite', exc_info=True)
+    return jsonify(error='Mapa wymaga instalacji modułu mod_spatialite na serwerze.'), 503
+
+
+def editable_pattern(db, user, pattern_id):
+    card = db.execute('SELECT wzor_id, zrodlo_id, added_by FROM wydanie WHERE wzor_id = ? LIMIT 1',
+                      (pattern_id,)).fetchone()
+    if card is None:
+        abort(404)
+    return can_edit_pattern(db, user, card)
+
+
+@app.get('/api/mapa')
+def map_patterns():
+    db = get_db()
+    map_data.open_map(db)
+    try:
+        pattern_id = read_integer(request.args, 'wzor_id', 1, None) if 'wzor_id' in request.args else None
+        editable = pattern_id is not None and editable_pattern(db, get_user_data(), pattern_id)
+        rows = map_data.map_rows(db, pattern_id, None if pattern_id else request.args)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    patterns = {}
+    for row in rows:
+        key = row['wzor_id']
+        if key not in patterns:
+            patterns[key] = {field: row[field] for field in (
+                'wzor_id', 'wzor_numer', 'wzor_opis', 'wydawca_key', 'wydawca_nazwa', 'autor_nazwa',
+                'miasto_nazwa', 'wydanie_id', 'awers_id', 'rok_od', 'rok_do')}
+            patterns[key]['locations'] = []
+        if row['id'] is not None:
+            patterns[key]['locations'].append({field: row[field] for field in (
+                'id', 'lat', 'lon', 'opis', 'azymut', 'kat', 'zasieg')})
+    return jsonify(patterns=list(patterns.values()), can_edit=editable), 200, {'Cache-Control': 'no-store'}
+
+
+@app.put('/api/wzory/<int:pattern_id>/lokalizacje')
+def update_locations(pattern_id):
+    user = get_user_data()
+    if not user.get('can_import'):
+        return jsonify(error='Brak uprawnień do edycji wzoru.'), 403
+    if pattern_id > SQLITE_MAX_INTEGER:
+        abort(404)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get('original_ids'), list):
+        return jsonify(error='Brak listy pierwotnych lokalizacji.'), 400
+    try:
+        locations = map_data.validate_locations(data.get('locations'))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    db = get_db()
+    map_data.open_map(db)
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        if not editable_pattern(db, account_access(db, user['sub'], admins), pattern_id):
+            return jsonify(error='Nie masz uprawnień do edycji wszystkich wydań wzoru.'), 403
+        # Każdy zapis zastępuje cały zestaw. Identyfikatory AUTOINCREMENT wykrywają nieaktualny formularz.
+        ids = [row[0] for row in db.execute(
+            'SELECT id FROM wzor_geometria WHERE wzor_id = ? ORDER BY id', (pattern_id,))]
+        if ids != data['original_ids']:
+            return jsonify(error='Lokalizacje zmieniły się podczas edycji. Odśwież stronę.'), 409
+        map_data.replace_locations(db, pattern_id, locations)
+    return jsonify(success=True)
 
 
 # --- Widoki HTML ---
