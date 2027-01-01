@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Moje konto — Repozytorium Pocztówek</title>
+    {% include 'photographers_style.html' %}
+    <style>
+        main { max-width:860px; line-height:1.5; overflow-wrap:anywhere }
+        h1 { margin-top:0 }
+        h2 { font-size:1.25rem; color:#20384c; margin:28px 0 4px }
+        p { margin:0 0 16px; color:#526575 }
+        dl, dd { margin:0 }
+        .account { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));
+            background:#eff7f5; border-left:4px solid #12695f; padding:16px 20px; gap:16px }
+        .account dt { color:#315468; font-size:.9rem }
+        .account dd { font-size:1.2rem; color:#20384c; font-weight:bold }
+        .fields div { display:grid; grid-template-columns:32% minmax(0,1fr); gap:16px;
+            padding:12px 0; border-top:1px solid #dfe7ea }
+        .fields dt { font-weight:bold; color:#20384c }
+        .fields code { display:block; font-size:.9rem }
+        .fields span + code { font-weight:normal; color:#526575 }
+        .fields dd { white-space:pre-wrap }
+        @media (max-width:600px) {
+            .fields div { grid-template-columns:1fr; gap:4px }
+        }
+    </style>
+</head>
+<body>
+{% include 'session_header.html' %}
+<main>
+    <h1>Moje konto</h1>
+    <dl class="account">
+        <div><dt>Dostawca tożsamości</dt><dd>{{ provider }}</dd></div>
+        <div><dt>Rola w katalogu</dt><dd>{{ 'Administrator' if user.is_admin else 'Użytkownik' }}</dd></div>
+    </dl>
+    <h2>Dane profilu</h2>
+    <p>Te dane przekazał serwis Auth0 przy ostatnim logowaniu.</p>
+    <dl class="fields">
+    {% for key, label, value in fields %}
+        <div>
+            <dt>{% if label %}<span>{{ label }}</span>{% endif %}<code>{{ key }}</code></dt>
+            <dd>{{ value }}</dd>
+        </div>
+    {% endfor %}
+    </dl>
+</main>
+</body>
+</html>

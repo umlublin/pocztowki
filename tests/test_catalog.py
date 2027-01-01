@@ -1178,6 +1178,82 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual((last['prev_id'], last['next_id']), (11, None))
         self.assertEqual(self.client.get('/api/card/13').status_code, 404)
 
+    def test_profile_is_private_and_available_from_the_login(self):
+        self.assertNotIn(b'href="/profile"', self.client.get('/').data)
+        self.assertEqual(self.client.get('/profile').status_code, 403)
+        self.login('google-oauth2|123')
+        for path in ('/', '/view/1', '/wzory', '/sources'):
+            self.assertIn(b'href="/profile"', self.client.get(path).data)
+        response = self.client.get('/profile?sub=demo-admin')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.cache_control.no_store)
+        self.assertIn(b'<dd>Google</dd>', response.data)
+        self.assertIn(b'<dd>google-oauth2|123</dd>', response.data)
+        self.assertIn(b'Jan &amp; Ola', response.data)
+        self.assertNotIn(b'Administrator', response.data)
+        self.assertNotIn(b'demo-admin', response.data)
+        self.assertEqual(server.app.test_client().get('/profile').status_code, 403)
+        self.client.get('/logout')
+        self.assertEqual(self.client.get('/profile').status_code, 403)
+
+    def test_profile_shows_custom_claims_and_escapes_values_from_old_sessions(self):
+        with self.client.session_transaction() as session:
+            session['user'] = {
+                'id_token': 'private-id', 'access_token': 'private-access',
+                'userinfo': {
+                    'sub': 'facebook|234', 'email': 'ola@example.org', 'email_verified': False,
+                    'https://example.org/<custom>': ['Łódź', {'bio': '<script>example()</script>'}],
+                    'identities': [{'provider': 'facebook', 'access_token': 'private-nested'}],
+                    'https://example.org/accessToken': 'private-namespaced',
+                    'refresh_token': 'private-refresh', 'is_admin': True,
+                },
+            }
+        self.assertIn(b'ola@example.org', self.client.get('/').data)
+        html = self.client.get('/profile').get_data(as_text=True)
+        for expected in ('<dd>Facebook</dd>', '<dd>Użytkownik</dd>', 'email_verified', 'Nie (false)',
+                         'https://example.org/&lt;custom&gt;', 'Łódź', '&lt;script&gt;example()'):
+            self.assertIn(expected, html)
+        self.assertNotIn('<script>example()', html)
+        self.assertNotIn('private-', html)
+        self.assertNotIn('href="/tokens"', html)
+        api = self.client.get('/api/userdata.json')
+        self.assertTrue(api.cache_control.no_store)
+        self.assertNotIn(b'private-', api.data)
+        self.assertFalse(api.json['is_admin'])
+
+    def test_profile_provider_fallbacks_and_missing_nickname(self):
+        for extra, expected in [
+            ({}, 'Nieustalony'),
+            ({'email': 'person@gmail.com'}, 'Nieustalony'),
+            ({'provider': 'facebook'}, 'Facebook'),
+            ({'connection': 'google-oauth2'}, 'Google'),
+            ({'identities': [{'provider': 'facebook'}]}, 'Facebook'),
+            ({'identities': [{'provider': 'google-oauth2'}, {'provider': 'facebook'}]}, 'Nieustalony'),
+        ]:
+            with self.subTest(extra=extra):
+                with self.client.session_transaction() as session:
+                    session['user'] = {'userinfo': {'sub': 'demo-admin', **extra}}
+                html = self.client.get('/profile').get_data(as_text=True)
+                self.assertIn(f'<dd>{expected}</dd>', html)
+                self.assertIn('<dd>Administrator</dd>', html)
+                self.assertIn('href="/tokens"', html)
+                self.assertIn(extra.get('email', 'Mój profil'), html)
+
+    def test_callback_keeps_profile_without_credentials(self):
+        with patch.object(server, 'oauth') as oauth:
+            oauth.auth0.authorize_access_token.return_value = {
+                'id_token': 'private-id', 'access_token': 'private-access',
+                'userinfo': {'sub': 'facebook|456', 'name': 'Adam',
+                             'identities': [{'provider': 'facebook', 'access_token': 'private-nested'}]},
+            }
+            self.assertEqual(self.client.get('/callback').status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session['user'], {'userinfo': {
+                'sub': 'facebook|456', 'name': 'Adam', 'identities': [{'provider': 'facebook'}],
+            }})
+        self.assertIn(b'Adam', self.client.get('/').data)
+        self.assertIn(b'<dd>Facebook</dd>', self.client.get('/profile').data)
+
     def test_auth0_redirect_urls(self):
         with patch.multiple(
             server, MY_URL='http://localhost:5000', AUTH0_DOMAIN='test.example',

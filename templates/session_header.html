@@ -9,7 +9,8 @@
     #sidebar small { display:block; padding:8px 14px; font-size:12px; font-weight:700;
         text-transform:uppercase; letter-spacing:.12em; color:#b5cbdc }
     #sidebar footer { margin-top:auto; padding-top:24px; overflow-wrap:anywhere }
-    #sidebar strong { display:block; padding:0 14px 8px }
+    #sidebar .profile-link { display:flex; align-items:center; justify-content:space-between; gap:8px; font-weight:700 }
+    #sidebar .profile-link svg { flex:none }
     #menuToggle { display:none }
     @media(max-width:900px) {
         body { margin-left:0; padding-left:48px }
@@ -42,7 +43,12 @@
     <footer>
         {% if user %}
         <small>Moje konto</small>
-        <strong>{{ user.nickname or user.email }}</strong>
+        <a class="profile-link" href="{{ url_for('profile') }}" title="Dane konta"{% if request.endpoint == 'profile' %} aria-current="page"{% endif %}>
+            {{ user.nickname or user.email or user.name or user.preferred_username or 'Mój profil' }}
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2"/>
+            </svg>
+        </a>
         {% if user.is_admin %}
         <a href="{{ url_for('import_tokens') }}"{% if request.endpoint == 'import_tokens' %} aria-current="page"{% endif %}>Tokeny importu</a>
         {% endif %}

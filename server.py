@@ -17,6 +17,7 @@ from time import time_ns
 from waitress import serve
 from dotenv import find_dotenv, load_dotenv
 from markdown_it import MarkdownIt
+from identity import identity_provider, profile_data, profile_fields
 from parsers import pair_scans
 from migrate_sources import ensure_sources
 
@@ -94,8 +95,12 @@ oauth.register(
     server_metadata_url=f'https://{AUTH0_DOMAIN}/.well-known/openid-configuration'
 )
 
+def session_profile():
+    return profile_data((session.get('user') or {}).get('userinfo') or {})
+
+
 def get_user_data():
-    userinfo = (session.get('user') or {}).get('userinfo') or {}
+    userinfo = session_profile()
     if not userinfo:
         return {}
     return {**userinfo, 'is_admin': userinfo.get('sub') in admins}
@@ -138,8 +143,8 @@ def login():
 @app.route("/callback", methods=["GET", "POST"])
 def callback():
     token = oauth.auth0.authorize_access_token()
-    session["user"] = token
-    return redirect("/")        
+    session["user"] = {"userinfo": profile_data(token.get("userinfo") or {})}
+    return redirect("/")
 
 @app.route("/logout")
 def logout():
@@ -160,7 +165,19 @@ def logout():
 
 @app.route("/api/userdata.json")
 def userdata():
-    return jsonify(get_user_data())
+    return jsonify(get_user_data()), 200, {'Cache-Control': 'no-store'}
+
+
+@app.route('/profile')
+def profile():
+    claims = session_profile()
+    if not claims:
+        abort(403)
+    return render_template(
+        'profile.html', user=get_user_data(), provider=identity_provider(claims),
+        fields=profile_fields(claims),
+    ), 200, {'Cache-Control': 'no-store'}
+
 
 # Helper do konwersji wierszy DB na dict (dla JSON)
 def dict_from_row(row):
