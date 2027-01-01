@@ -20,6 +20,7 @@
         .fields dt { font-weight:bold; color:#20384c }
         .fields code { display:block; font-size:.9rem }
         .fields span + code { font-weight:normal; color:#526575 }
+        .fields img { display:block; object-fit:cover; border-radius:50% }
         .fields dd { white-space:pre-wrap }
         @media (max-width:600px) {
             .fields div { grid-template-columns:1fr; gap:4px }
@@ -32,7 +33,10 @@
     <h1>Moje konto</h1>
     <dl class="account">
         <div><dt>Dostawca tożsamości</dt><dd>{{ provider }}</dd></div>
-        <div><dt>Rola w katalogu</dt><dd>{{ 'Administrator' if user.is_admin else 'Użytkownik' }}</dd></div>
+        <div><dt>Rola w katalogu</dt><dd>{{ 'Administrator' if user.is_admin else 'Administrator źródła' if user.managed_sources else 'Użytkownik' }}</dd></div>
+        {% if user.managed_sources %}
+        <div><dt>Zarządzane źródła</dt><dd>{{ user.managed_sources.values()|join(', ') }}</dd></div>
+        {% endif %}
     </dl>
     <h2>Dane profilu</h2>
     <p>Te dane przekazał serwis Auth0 przy ostatnim logowaniu.</p>
@@ -40,7 +44,11 @@
     {% for key, label, value in fields %}
         <div>
             <dt>{% if label %}<span>{{ label }}</span>{% endif %}<code>{{ key }}</code></dt>
+            {% if key == 'picture' %}
+            <dd>{% if user.picture %}<img src="{{ user.picture }}" alt="Zdjęcie profilowe" width="96" height="96" referrerpolicy="no-referrer">{% else %}—{% endif %}</dd>
+            {% else %}
             <dd>{{ value }}</dd>
+            {% endif %}
         </div>
     {% endfor %}
     </dl>

@@ -22,6 +22,9 @@
 <main>
     <h1>Tokeny importu</h1>
     <p>Token pozwala dodawać pocztówki przez <code>POST /api/cards/import</code> bez logowania w przeglądarce. Jest ważny przez 90 dni.</p>
+    {% if not user.is_admin %}
+    <p>Domyślne źródło importu to <strong>{{ user.managed_sources.values()|first }}</strong>. Token umożliwia import tylko do zarządzanych przez Ciebie źródeł.</p>
+    {% endif %}
     <form class="search" id="tokenForm">
         <label for="name">Nazwa tokenu</label>
         <input id="name" required maxlength="80" placeholder="np. Skaner domowy">

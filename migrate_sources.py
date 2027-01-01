@@ -1,4 +1,4 @@
-"""Dodaj źródła pocztówek do bazy SQLite bez zmiany przypisanych już źródeł."""
+"""Dodaj źródła, konta i metadane wydań bez zmiany dotychczasowych przypisań."""
 
 import argparse
 import sqlite3
@@ -6,12 +6,22 @@ from contextlib import closing
 from pathlib import Path
 
 
-def has_source_column(db):
-    return any(row[1] == 'zrodlo_id' for row in db.execute('PRAGMA table_info(wydanie)'))
+def columns(db, table):
+    return {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+
+
+EDITION_COLUMNS = {
+    'zrodlo_id': 'INTEGER NOT NULL DEFAULT 1 REFERENCES zrodla(zrodlo_id)',
+    'added_by': 'INTEGER REFERENCES users(user_id)',
+    'added_at': 'TEXT',
+    'visits': 'INTEGER NOT NULL DEFAULT 0',
+}
 
 
 def ensure_sources(db):
-    if has_source_column(db) and db.execute('SELECT 1 FROM zrodla WHERE zrodlo_id = 1').fetchone():
+    if (EDITION_COLUMNS.keys() <= columns(db, 'wydanie')
+            and 'administrator_id' in columns(db, 'zrodla')
+            and db.execute('SELECT 1 FROM zrodla WHERE zrodlo_id = 1').fetchone()):
         return
 
     # SQLite wymaga wyłączonych FK przy dodawaniu REFERENCES z domyślną wartością 1.
@@ -20,6 +30,14 @@ def ensure_sources(db):
         db.execute('PRAGMA foreign_keys = OFF')
         with db:
             db.execute('BEGIN IMMEDIATE')
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id INTEGER PRIMARY KEY,
+                    sub TEXT NOT NULL UNIQUE,
+                    name TEXT,
+                    email TEXT
+                )
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS zrodla (
                     zrodlo_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,8 +51,13 @@ def ensure_sources(db):
                 ON CONFLICT(zrodlo_id) DO NOTHING
             """)
             # Inne żądanie mogło zakończyć migrację podczas oczekiwania na blokadę.
-            if not has_source_column(db):
-                db.execute('ALTER TABLE wydanie ADD COLUMN zrodlo_id INTEGER NOT NULL DEFAULT 1 REFERENCES zrodla(zrodlo_id)')
+            if 'administrator_id' not in columns(db, 'zrodla'):
+                db.execute('ALTER TABLE zrodla ADD COLUMN administrator_id INTEGER REFERENCES users(user_id)')
+            existing = columns(db, 'wydanie')
+            for field, definition in EDITION_COLUMNS.items():
+                if field not in existing:
+                    db.execute(f'ALTER TABLE wydanie ADD COLUMN {field} {definition}')
+            db.execute('CREATE INDEX IF NOT EXISTS wydanie_wzor_idx ON wydanie(wzor_id)')
             db.execute('CREATE INDEX IF NOT EXISTS wydanie_zrodlo_idx ON wydanie(zrodlo_id, wzor_id)')
     finally:
         if foreign_keys:

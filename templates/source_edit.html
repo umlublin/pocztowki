@@ -6,6 +6,9 @@
     {% set title = 'Edycja źródła' if source else 'Dodaj źródło' %}
     <title>{{ title }}</title>
     {% include 'photographers_style.html' %}
+    <style>
+        .field select { width:100%; max-width:600px; font:inherit; border:1px solid #aaa; border-radius:4px; padding:10px }
+    </style>
 </head>
 <body>
 {% include 'session_header.html' %}
@@ -22,6 +25,18 @@
             <label for="zrodlo_url">Strona internetowa (opcjonalnie)</label>
             <input id="zrodlo_url" name="zrodlo_url" type="url" maxlength="2048"
                    placeholder="https://" value="{{ source.zrodlo_url or '' }}">
+        </div>
+        <div class="field">
+            <label for="administrator_id">Administrator źródła</label>
+            <select id="administrator_id" name="administrator_id" aria-describedby="administrator-help">
+                <option value="">Bez administratora</option>
+                {% for account in users %}
+                <option value="{{ account.user_id }}"{% if source and source.administrator_id == account.user_id %} selected{% endif %}>
+                    {{ account.name or 'Konto' }} — {{ account.email or account.sub }} (ID {{ account.user_id }})
+                </option>
+                {% endfor %}
+            </select>
+            <span class="hint" id="administrator-help">Na liście są osoby, które zalogowały się do katalogu. Wybrana osoba może importować pocztówki do tego źródła i edytować własne wydania.</span>
         </div>
         <div class="actions"><button type="submit" id="save-button">{{ 'Zapisz zmiany' if source else 'Dodaj źródło' }}</button><a href="{{ url_for('sources') }}">Anuluj</a></div>
         <p id="save-status" role="status" aria-live="polite"></p>
