@@ -10,6 +10,8 @@
         text-transform:uppercase; letter-spacing:.12em; color:#b5cbdc }
     #sidebar footer { margin-top:auto; padding-top:24px; overflow-wrap:anywhere }
     #sidebar .profile-link { display:flex; align-items:center; justify-content:space-between; gap:8px; font-weight:700 }
+    #sidebar .profile-link img { border-radius:50%; object-fit:cover; flex:none }
+    #sidebar .profile-link span { flex:1; min-width:0 }
     #sidebar .profile-link svg { flex:none }
     #menuToggle { display:none }
     @media(max-width:900px) {
@@ -44,12 +46,13 @@
         {% if user %}
         <small>Moje konto</small>
         <a class="profile-link" href="{{ url_for('profile') }}" title="Dane konta"{% if request.endpoint == 'profile' %} aria-current="page"{% endif %}>
-            {{ user.nickname or user.email or user.name or user.preferred_username or 'Mój profil' }}
+            {% if user.picture %}<img src="{{ user.picture }}" alt="" width="36" height="36" referrerpolicy="no-referrer">{% endif %}
+            <span>{{ user.nickname or user.email or user.name or user.preferred_username or 'Mój profil' }}</span>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2"/>
             </svg>
         </a>
-        {% if user.is_admin %}
+        {% if user.can_import %}
         <a href="{{ url_for('import_tokens') }}"{% if request.endpoint == 'import_tokens' %} aria-current="page"{% endif %}>Tokeny importu</a>
         {% endif %}
         <a href="{{ url_for('logout') }}">Wyloguj</a>

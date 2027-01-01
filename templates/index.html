@@ -228,7 +228,13 @@
         </form>
     </header>
 
-    {% if user.is_admin %}
+    {% if user.can_import %}
+    {% if not user.is_admin %}
+    <label for="importSource">Domyślne źródło importu</label>
+    <select id="importSource">
+        {% for id, name in user.managed_sources.items() %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+    </select>
+    {% endif %}
     <p>Przeciągnij pary skanów JPG. Możesz dołączyć opis .md z prefiksem awersu lub rewersu, np. <code>st1001.md</code>.</p>
     <p id="importStatus" role="status"></p>
     {% endif %}
@@ -580,7 +586,7 @@
     });
     filtersReady.then(restoreSearch);
 
-    {% if user.is_admin %}
+    {% if user.can_import %}
     const importStatus = document.getElementById('importStatus');
     let importing = false;
     window.addEventListener('dragover', event => {
@@ -599,6 +605,8 @@
             return;
         }
         const body = new FormData();
+        const source = document.getElementById('importSource');
+        if (source) body.append('zrodlo_id', source.value);
         for (const file of files) body.append('files', file);
         importing = true;
         importStatus.textContent = 'Importowanie pocztówek…';

@@ -55,7 +55,7 @@
     </style>
 </head>
 <body>
-{% if user.is_admin %}{% include 'crop.html' %}{% endif %}
+{% if user.can_import %}{% include 'crop.html' %}{% endif %}
 {% include 'session_header.html' %}
 <!-- Modal -->
 <div id="imageModal">
@@ -97,28 +97,32 @@
                 <div class="data-row"><span class="data-label">Zamówienie:</span> <span id="zamowienieVal"></span></div>
                 <div class="data-row"><span class="data-label">Źródło:</span> <span id="sourceVal"></span></div>
                 <div class="data-row" id="wydawcaRow" style="display:none;"><span class="data-label">Seria:</span> <span id="wydawcaVal"></span></div>
+                <div class="data-row"><span class="data-label">Dodano:</span> <span id="addedAt"></span></div>
+                <div class="data-row" id="addedByRow" hidden><span class="data-label">Dodał(a):</span> <span id="addedBy"></span></div>
+                <div class="data-row"><span class="data-label">Odwiedziny:</span> <span id="visits"></span></div>
             </div>
 
             <!-- Kontener na formularz (Edit Mode) -->
             <div id="editMode" style="display:none;">
                 <form id="editForm">
-                    <p>Zmiana numeru wzoru, miasta, opisu, autora lub serii dotyczy wszystkich wydań tego wzoru.</p>
+                    <p id="lockedPattern" hidden>Wzór jest wspólny z cudzym wydaniem. Możesz zmienić tylko dane własnego wydania.</p>
+                    <p id="patternNotice">Zmiana numeru wzoru, miasta, opisu, autora lub serii dotyczy wszystkich wydań tego wzoru.</p>
                     <div class="data-row">
                         <label for="editWydawca" class="data-label">Seria:</label>
                         <select id="editWydawca" class="form-control"></select>
-                        <button type="button" data-dictionary="wydawcy" data-select="editWydawca">Dodaj serię</button>
+                        {% if user.is_admin %}<button type="button" data-dictionary="wydawcy" data-select="editWydawca">Dodaj serię</button>{% endif %}
                     </div>
 
                     <div class="data-row">
                         <label class="data-label">Autor:</label>
                         <select id="editAutor" class="form-control"></select>
-                        <button type="button" data-dictionary="autorzy" data-select="editAutor">Dodaj autora</button>
+                        {% if user.is_admin %}<button type="button" data-dictionary="autorzy" data-select="editAutor">Dodaj autora</button>{% endif %}
                     </div>
 
                     <div class="data-row">
                         <label class="data-label">Miasto:</label>
                         <select id="editCity" class="form-control"></select>
-                        <button type="button" data-dictionary="miasta" data-select="editCity">Dodaj miasto</button>
+                        {% if user.is_admin %}<button type="button" data-dictionary="miasta" data-select="editCity">Dodaj miasto</button>{% endif %}
                     </div>
 
                     <div class="data-row">
@@ -138,7 +142,7 @@
 
                     <div class="data-row">
                         <label class="data-label" for="editSource">Źródło:</label>
-                        <select id="editSource" class="form-control" required></select>
+                        <select id="editSource" class="form-control" required{% if not user.is_admin %} disabled{% endif %}></select>
                     </div>
                     <div class="data-row">
                         <label class="data-label">Rok wydania:</label>
@@ -166,7 +170,7 @@
         </div>
     </div>
     <article id="editionDescription" class="markdown" aria-label="Opis wydania" hidden></article>
-    {% if user.is_admin %}{% include 'markdown_editor.html' %}{% endif %}
+    {% if user.can_import %}{% include 'markdown_editor.html' %}{% endif %}
 </div>
 
 <div id="loading" style="text-align:center; padding:50px;">Ładowanie danych pocztówki...</div>
@@ -183,7 +187,7 @@
     let rewersSrc = null;
 
     let isEditMode = false;
-    const canEdit = {{ (user.is_admin|default(false))|tojson }};
+    let canEdit = false;
     let cardRequest = null;
 
     function appendScan(container, id, label, onLoad) {
@@ -237,7 +241,20 @@
         }
     }
 
-    async function loadCardDetails(id, updateHistory = false) {
+    async function recordVisit(card) {
+        try {
+            const response = await fetch(`/api/card/${card.wydanie_id}/visit`, {
+                method: 'POST', headers: {'X-Card-View': '1'}
+            });
+            if (!response.ok) return;
+            const result = await response.json();
+            if (currentCardData === card) document.getElementById('visits').textContent = result.visits;
+        } catch (error) {
+            console.warn('Nie udało się zaktualizować licznika odwiedzin.', error);
+        }
+    }
+
+    async function loadCardDetails(id, updateHistory = false, visit = true) {
         cardRequest?.abort();
         const controller = new AbortController();
         cardRequest = controller;
@@ -259,6 +276,8 @@
             const p = await response.json();
             if (cardRequest !== controller) return;
             currentCardData = p;
+            canEdit = p.can_edit && Boolean(document.getElementById('editionEditor'));
+            document.getElementById('btnEdit').hidden = !canEdit;
 
             // Nawigacja
             currentCardId = p.wydanie_id;
@@ -281,6 +300,7 @@
             document.getElementById('loading').style.display = 'none';
             document.getElementById('mainContainer').style.display = 'block';
 
+            if (visit) recordVisit(p);
             // W tle pobierz filtry, żeby były gotowe do edycji
             if (canEdit) loadFiltersIfNeeded();
 
@@ -350,6 +370,13 @@
         }
 
         document.getElementById('zamowienieVal').textContent = p.wydanie_zamowienie || "-";
+
+        document.getElementById('addedAt').textContent = p.added_at
+            ? new Date(p.added_at.replace(' ', 'T') + 'Z').toLocaleString('pl-PL', {timeZone: 'Europe/Warsaw'})
+            : '—';
+        document.getElementById('addedByRow').hidden = !p.added_by_name;
+        document.getElementById('addedBy').textContent = p.added_by_name || '';
+        document.getElementById('visits').textContent = p.visits;
 
         const source = document.getElementById('sourceVal');
         source.textContent = p.zrodla_nazwa || '—';
@@ -487,6 +514,11 @@
     function prepareEditForm() {
         const p = currentCardData;
         
+        document.getElementById('lockedPattern').hidden = p.can_edit_pattern;
+        document.getElementById('patternNotice').hidden = !p.can_edit_pattern;
+        for (const id of ['editCity', 'editAutor', 'editWydawca', 'editOpis', 'editWzorNumer']) {
+            document.getElementById(id).disabled = !p.can_edit_pattern;
+        }
         fillEditSelect('editCity', filtersData.miasta, 'miasto_id', 'miasto_nazwa', p.miasto_id);
         fillEditSelect('editAutor', filtersData.autorzy, 'autor_id', 'autor_nazwa', p.autor_id);
         fillEditSelect('editWydawca', filtersData.wydawcy, 'wydawca_id', 'wydawca_nazwa', p.wydawca_id);
@@ -552,7 +584,7 @@
             }
 
             // Po sukcesie przeładuj dane (co wyłączy też tryb edycji)
-            if (cardRequest === requestAtSave) await loadCardDetails(currentCardId);
+            if (cardRequest === requestAtSave) await loadCardDetails(currentCardId, false, false);
             
         } catch (e) {
             alert("Błąd: " + e.message);
@@ -613,7 +645,8 @@
     });
 
     document.addEventListener('DOMContentLoaded', () => {
-        loadCardDetails(currentCardId);
+        const reload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+        loadCardDetails(currentCardId, false, !reload);
     });
 
 </script>

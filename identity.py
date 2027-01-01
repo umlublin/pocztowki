@@ -1,6 +1,8 @@
 """Dane profilu przekazane przez Auth0 przy logowaniu."""
 
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 
 PROVIDERS = {'google-oauth2': 'Google', 'google': 'Google', 'facebook': 'Facebook'}
@@ -17,7 +19,7 @@ FIELD_LABELS = {
     'email_verified': 'Potwierdzony adres e-mail',
     'phone_number': 'Numer telefonu',
     'phone_number_verified': 'Potwierdzony numer telefonu',
-    'picture': 'Adres zdjęcia',
+    'picture': 'Zdjęcie profilowe',
     'locale': 'Język i region',
     'updated_at': 'Ostatnia aktualizacja',
     'sub': 'Identyfikator użytkownika',
@@ -38,7 +40,7 @@ def profile_data(value):
     # Dane powiązanych kont (identities) też mogą zawierać tokeny dostępu.
     if isinstance(value, dict):
         return {key: profile_data(item) for key, item in value.items()
-                if not is_credential(key)}
+                if not is_credential(key) and key not in ('nonce', 'sid')}
     if isinstance(value, list):
         return [profile_data(item) for item in value]
     return value
@@ -63,7 +65,13 @@ def profile_fields(claims):
     for key in dict.fromkeys([*FIELD_LABELS, *claims]):
         if key in claims:
             value = claims[key]
-            if isinstance(value, bool):
+            if key in ('iat', 'exp'):
+                try:
+                    moment = datetime.fromtimestamp(int(value), ZoneInfo('Europe/Warsaw'))
+                    value = moment.strftime('%d.%m.%Y, %H:%M:%S %Z')
+                except (TypeError, ValueError, OverflowError, OSError):
+                    value = '—'
+            elif isinstance(value, bool):
                 value = 'Tak (true)' if value else 'Nie (false)'
             elif not isinstance(value, str) or not value:
                 value = json.dumps(value, ensure_ascii=False, indent=2)

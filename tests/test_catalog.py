@@ -655,12 +655,15 @@ class CatalogTest(unittest.TestCase):
         self.assertIn('Dowolna seria', catalog)
         self.assertIn({'field_id': 'wydawca_nazwa', 'field_name': 'Seria'},
                       self.client.get('/api/filters').get_json()['sort'])
-        self.assertIn('Dodaj serię', self.client.get('/view/1').get_data(as_text=True))
+        self.assertNotIn('Dodaj serię', self.client.get('/view/1').get_data(as_text=True))
         page = self.client.get('/publishers').get_data(as_text=True)
         headings = [cell.split('</th>')[0] for cell in page.split('<th scope="col">')[1:]]
         self.assertEqual(headings, ['ID do importu', 'Numer serii', 'Nazwa serii', 'Daty skrajne', 'Zakres wzorów'])
         cells = [cell.split('</td>')[0].strip() for cell in page.split('<td>')[1:]]
         self.assertEqual(cells, ['1', '01', '<a href="/?wydawca_id=1">Seria demonstracyjna</a> (12)', '—', '—'])
+
+        self.login('demo-admin')
+        self.assertIn('Dodaj serię', self.client.get('/view/1').get_data(as_text=True))
 
     def test_series_date_range_and_edit_fields(self):
         self.login('demo-admin')
@@ -986,7 +989,7 @@ class CatalogTest(unittest.TestCase):
             ensure_sources(db)
             self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
             self.assertEqual(db.execute('SELECT * FROM zrodla').fetchall(),
-                             [(1, 'Kolekcja prywatna', 'https://pocztowki.online')])
+                             [(1, 'Kolekcja prywatna', 'https://pocztowki.online', None)])
             self.assertEqual(db.execute('SELECT zrodlo_id FROM wydanie').fetchone(), (1,))
             with db:
                 db.execute("INSERT INTO zrodla (zrodla_nazwa) VALUES ('Muzeum')")
@@ -1254,6 +1257,190 @@ class CatalogTest(unittest.TestCase):
         self.assertIn(b'Adam', self.client.get('/').data)
         self.assertIn(b'<dd>Facebook</dd>', self.client.get('/profile').data)
 
+    def test_existing_source_migration_and_legacy_admin_token(self):
+        # Stan bazy z wersji obsługującej źródła, bez użytkowników i metadanych.
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO zrodla (zrodla_nazwa) VALUES ('Biblioteka')")
+            db.execute('UPDATE wydanie SET zrodlo_id = 2 WHERE wydanie_id = 1')
+            db.execute('ALTER TABLE zrodla DROP COLUMN administrator_id')
+            for field in ('added_by', 'added_at', 'visits'):
+                db.execute(f'ALTER TABLE wydanie DROP COLUMN {field}')
+            db.execute('DROP TABLE users')
+            db.execute("""CREATE TABLE import_tokens (
+                id INTEGER PRIMARY KEY, owner TEXT, name TEXT, digest BLOB, expires TEXT)""")
+            secret = 'poc_' + 's' * 43
+            db.execute("INSERT INTO import_tokens (owner, digest, expires) VALUES (?, ?, '2099-01-01')",
+                       ('demo-admin', server.sha256(secret.encode()).digest()))
+        old = self.client.get('/api/card/1').json
+        self.assertEqual((old['zrodlo_id'], old['added_at'], old['visits']), (2, None, 0))
+        result = self.client.post('/api/cards/import', headers={'Authorization': 'Bearer ' + secret}, data={
+            'files': [(io.BytesIO(b'a'), 'p1 Rynek.jpg'), (io.BytesIO(b'b'), 'p2 1-30.jpg')]
+        })
+        self.assertEqual(result.status_code, 201)
+        with closing(sqlite3.connect(self.database)) as db:
+            ensure_sources(db)
+            row = db.execute("""SELECT u.sub, w.zrodlo_id, w.added_at FROM wydanie w
+                                JOIN users u ON u.user_id = w.added_by WHERE wydanie_id = 13""").fetchone()
+            self.assertEqual(row[:2], ('demo-admin', 1))
+            self.assertIsNotNone(row[2])
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_source_manager_cannot_delete_duplicate_or_its_pattern(self):
+        self.assign_source()
+        self.post_scans('p1 Teatr.jpg', 'p2 1-30.jpg', 'p3 Rynek.jpg', 'p4 1-31.jpg')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE wydanie SET wydanie_numer = '1-30' WHERE wydanie_id = 14")
+            pattern = db.execute('SELECT wzor_id FROM wydanie WHERE wydanie_id = 13').fetchone()[0]
+        self.assertNotIn('Usuń duplikat', self.client.get('/wzory').get_data(as_text=True))
+        path = '/api/card/13/duplicate'
+        self.assertEqual(self.client.delete(path, json={'keep_id': 14}).status_code, 403)
+        self.assertEqual(self.client.get('/api/card/13').status_code, 200)
+        self.login('demo-admin')
+        self.assertEqual(self.client.delete(path, json={'keep_id': 14}).status_code, 200)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertIsNotNone(db.execute('SELECT 1 FROM wzory WHERE wzor_id = ?', (pattern,)).fetchone())
+
+    def test_google_profile_photo_time_and_account_sync(self):
+        claims = dict(sub='google-oauth2|103', name='Maria', email='m@example.org',
+                      picture='https://example.org/avatar.jpg', iat=1704067200, exp='1719792000',
+                      nonce='private-nonce', sid='private-sid')
+        with patch.object(server, 'oauth') as oauth:
+            oauth.auth0.authorize_access_token.return_value = {'userinfo': claims}
+            self.client.get('/callback')
+            page = self.client.get('/profile').get_data(as_text=True)
+            self.assertEqual(page.count('<img src="https://example.org/avatar.jpg"'), 2)
+            self.assertIn('01.01.2024, 01:00:00 CET', page)
+            self.assertIn('01.07.2024, 02:00:00 CEST', page)
+            self.assertNotIn('private-', page)
+            self.assertNotIn('nonce', page)
+            self.assertNotIn('<code>sid</code>', page)
+            account = self.client.get('/api/userdata.json').json
+            claims.update(email='new@example.org', picture='javascript:alert(1)')
+            self.client.get('/callback')
+            self.assertNotIn(b'javascript:', self.client.get('/profile').data)
+            with closing(sqlite3.connect(self.database)) as db:
+                self.assertEqual(db.execute('SELECT user_id, sub, name, email FROM users').fetchall(),
+                                 [(account['user_id'], claims['sub'], 'Maria', 'new@example.org')])
+
+    def assign_source(self):
+        self.login('google-oauth2|owner')
+        account = self.client.get('/api/userdata.json').json
+        self.login('demo-admin')
+        data = dict(zrodla_nazwa='Muzeum', administrator_id=str(account['user_id']))
+        created = self.client.post('/api/sources', json=data)
+        self.assertEqual(created.status_code, 201)
+        self.login('google-oauth2|owner')
+        return account['user_id']
+
+    def test_administrator_selection_and_revocation(self):
+        owner = self.assign_source()
+        self.assertEqual(self.client.get('/sources/2/edit').status_code, 403)
+        self.assertEqual(self.client.put('/api/sources/2', json={'zrodla_nazwa': 'X'}).status_code, 403)
+        self.assertIn(b'id="importSource"', self.client.get('/').data)
+        self.assertIn('Administrator źródła', self.client.get('/profile').get_data(as_text=True))
+        self.assertIn(b'&amp;Muzeum', self.client.get('/sources').data)
+        self.login('demo-admin')
+        self.assertIn(f'value="{owner}" selected', self.client.get('/sources/2/edit').get_data(as_text=True))
+        self.assertIn(b'<td data-label="Administrator">Jan &amp; Ola</td>', self.client.get('/sources').data)
+        self.assertNotIn(b'Jan &amp; Ola', server.app.test_client().get('/sources').data)
+        for value in (0, True, 999, 'abc'):
+            response = self.client.put('/api/sources/2', json=dict(zrodla_nazwa='Muzeum', administrator_id=value))
+            self.assertEqual(response.status_code, 400)
+        self.client.put('/api/sources/2', json={'zrodla_nazwa': 'Archiwum'})
+        self.assertIn(f'value="{owner}" selected', self.client.get('/sources/2/edit').get_data(as_text=True))
+        self.client.put('/api/sources/2', json=dict(zrodla_nazwa='Archiwum', administrator_id=''))
+        self.login('google-oauth2|owner')
+        self.assertNotIn(b'id="importSource"', self.client.get('/').data)
+        self.assertEqual(self.post_scans('p1 Teatr.jpg', 'p2 1-30.jpg').status_code, 403)
+
+    def test_source_import_limits_and_token_attribution(self):
+        owner = self.assign_source()
+        response = self.post_scans('p1 Teatr.jpg', 'p2 1-30.jpg',
+                                   'p3 Rynek.jpg', 'p4 1-31 &Kolekcja_prywatna.jpg')
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse((self.images / '3.jpg').exists())
+        self.assertEqual(self.client.get('/api/card/13').status_code, 404)
+        token = self.client.post('/tokens', json={'name': 'Skaner'},
+                                 headers={'X-Token-Action': 'manage'}).json['token']
+        self.login('demo-admin')
+        self.client.post('/api/sources', json=dict(zrodla_nazwa='Filia', administrator_id=owner))
+        def send(**params):
+            return self.client.post('/api/cards/import', headers={'Authorization': 'Bearer ' + token},
+                                    data=dict(files=[(io.BytesIO(b'a'), 'p1 Test.jpg'),
+                                                     (io.BytesIO(b'b'), 'p2 1-30.jpg')], **params))
+        self.assertEqual(send(zrodlo_id='1').status_code, 403)
+        self.assertEqual(send().status_code, 201)
+        self.assertEqual(send(zrodlo_id='3').status_code, 201)
+        with closing(sqlite3.connect(self.database)) as db:
+            rows = db.execute('SELECT added_by, zrodlo_id FROM wydanie WHERE wydanie_id > 12 ORDER BY wydanie_id')
+            self.assertEqual(rows.fetchall(), [(owner, 2), (owner, 3)])
+        for source in (2, 3):
+            self.client.put(f'/api/sources/{source}', json=dict(zrodla_nazwa=f'M{source}', administrator_id=None))
+        self.assertEqual(send().status_code, 401)
+
+    def test_own_edition_permissions_shared_pattern_and_scans(self):
+        self.assign_source()
+        result = self.post_scans('p1 Teatr.jpg', 'p2 1-30.jpg', 'p3 Rynek.jpg', 'p4 1-1 &Muzeum.jpg')
+        self.assertEqual(result.status_code, 201, result.json)
+        own = self.client.get('/api/card/13').json
+        self.assertEqual(own['zrodlo_id'], 2)
+        self.assertTrue(own['can_edit_pattern'])
+        self.assertEqual(self.client.put('/api/card/13', json=self.edit).status_code, 200)
+        self.assertEqual(self.client.put('/api/card/13', json=dict(self.edit, zrodlo_id=1)).status_code, 403)
+        self.assertEqual(self.client.put('/api/card/1', json=self.edit).status_code, 403)
+        self.assertEqual(self.client.post('/api/markdown/preview', json='test').status_code, 200)
+        self.assertEqual(self.client.delete('/api/card/13/duplicate', json={'keep_id': 14}).status_code, 403)
+        crop = dict(width=240, height=144, left=20, top=10, right=180, bottom=90)
+        self.assertEqual(self.client.post('/api/card/1/scan/1/crop', json=crop).status_code, 403)
+        self.assertEqual(self.client.post('/api/card/13/scan/3/crop', json=crop).status_code, 200)
+        shared = self.client.get('/api/card/14').json
+        self.assertTrue(shared['can_edit'])
+        self.assertFalse(shared['can_edit_pattern'])
+        self.assertEqual(self.client.put('/api/card/14', json=self.edit).status_code, 403)
+        self.assertEqual(self.client.get('/api/card/14').json['wydanie_numer'], shared['wydanie_numer'])
+        edit = dict(self.edit, miasto_id=1, autor_id=1, wzor_opis='Panorama Lublina', wydanie_markdown='Tekst')
+        self.assertEqual(self.client.put('/api/card/14', json=edit).status_code, 200)
+        self.assertEqual(self.client.get('/api/card/1').json['wzor_opis'], 'Panorama Lublina')
+        self.login('demo-admin')
+        self.assertEqual(self.client.put('/api/card/14', json=self.edit).status_code, 200)
+        self.assertEqual(self.client.put('/api/card/1', json=dict(self.edit, zrodlo_id=2)).status_code, 200)
+        self.login('google-oauth2|owner')
+        self.assertFalse(self.client.get('/api/card/1').json['can_edit'])
+        self.assertEqual(self.client.put('/api/card/1', json=self.edit).status_code, 403)
+
+    def test_visits_creator_privacy_and_legacy_cards(self):
+        self.assign_source()
+        self.post_scans('p1 Teatr.jpg', 'p2 1-30.jpg')
+        url = '/api/card/13'
+        def visit(client):
+            return client.post(url + '/visit', headers={'X-Card-View': '1'}).json['visits']
+        own = self.client.get(url).json
+        self.assertEqual(own['added_by_name'], 'Jan & Ola')
+        self.assertIsNotNone(own['added_at'])
+        self.assertEqual(visit(self.client), 0)
+        self.login('demo-admin')
+        self.assertEqual(self.client.get(url).json['added_by_name'], 'Jan & Ola')
+        self.assertEqual(visit(self.client), 0)
+        self.client.put('/api/sources/2', json=dict(zrodla_nazwa='Muzeum', administrator_id=None))
+        self.login('google-oauth2|owner')
+        self.assertEqual(visit(self.client), 0)
+        self.assertFalse(self.client.get(url).json['can_edit'])
+        self.assertEqual(self.client.put(url, json=self.edit).status_code, 403)
+        self.login('other')
+        guest = server.app.test_client()
+        for client in (guest, self.client):
+            response = client.get(url)
+            self.assertTrue(response.cache_control.no_store)
+            self.assertNotIn('added_by_name', response.json)
+            self.assertNotIn('added_by', response.json)
+            self.assertEqual(response.json['visits'], 0)
+        self.assertEqual(visit(guest), 1)
+        self.assertEqual(visit(self.client), 2)
+        self.assertEqual(guest.get(url).json['visits'], 2)
+        self.assertIsNone(guest.get('/api/card/1').json['added_at'])
+        self.assertEqual(guest.post('/api/card/1/visit', headers={'X-Card-View': '1'}).json['visits'], 1)
+        self.assertEqual(guest.post(url + '/visit').status_code, 400)
+
     def test_auth0_redirect_urls(self):
         with patch.multiple(
             server, MY_URL='http://localhost:5000', AUTH0_DOMAIN='test.example',
@@ -1262,7 +1449,7 @@ class CatalogTest(unittest.TestCase):
             oauth.auth0.authorize_redirect.return_value = ('', 302)
             self.assertEqual(self.client.get('/login').status_code, 302)
             oauth.auth0.authorize_redirect.assert_called_once_with(
-                redirect_uri='http://localhost:5000/callback'
+                redirect_uri='http://localhost:5000/callback', connection='google-oauth2'
             )
             response = self.client.get('/logout')
             url = urlsplit(response.location)

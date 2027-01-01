@@ -22,7 +22,7 @@ Katalog będzie dostępny pod `http://localhost:5000`. Skrypt tworzy przykładow
 | `LOG_ROOT` | Istniejący katalog na log aplikacji, domyślnie bieżący katalog roboczy. |
 | `MY_URL` | Bazowy URL, np. `http://localhost:5000`. Zarejestruj w Auth0 adres powrotu `http://localhost:5000/callback` i adres po wylogowaniu `http://localhost:5000/`. |
 | `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `APP_SECRET_KEY` | Konfiguracja Auth0 oraz sekret sesji Flask. `AUTH0_DOMAIN` to nazwa hosta bez protokołu. |
-| `ADMIN_SID`, `ADMIN_SID_BACKUP` | Identyfikatory `sub` użytkowników dopuszczonych do edycji. |
+| `ADMIN_SID`, `ADMIN_SID_BACKUP` | Identyfikatory `sub` głównych administratorów katalogu. |
 
 Miniatury w `images/thumbnails/` są odtwarzalne. Aplikacja używa osobnej wersji miniatury po zmianie pliku źródłowego. Starsze wersje można usunąć podczas postoju aplikacji.
 
@@ -30,7 +30,22 @@ Miniatury w `images/thumbnails/` są odtwarzalne. Aplikacja używa osobnej wersj
 
 Po zalogowaniu kliknij swój login w menu „Moje konto”, aby otworzyć własny profil (`/profile`). Zobaczysz rolę w katalogu, dostawcę tożsamości i pola przekazane przez Auth0 przy ostatnim logowaniu (`openid profile email`). Nazwy pól są widoczne również w oryginale. Zakres danych zależy od dostawcy i konfiguracji Auth0.
 
-Aplikacja rozpoznaje Google i Facebook na podstawie danych logowania, np. prefiksu `google-oauth2|` lub `facebook|` w polu `sub`. Jeśli nie może ustalić dostawcy, pokazuje „Nieustalony”. Profil jest dostępny wyłącznie w sesji właściciela. Aplikacja pomija tokeny logowania przy zapisie nowej sesji i przy wyświetlaniu starszych sesji.
+Logowanie prowadzi przez Auth0 do Google (połączenie `google-oauth2`). Zdjęcie z pola `picture` pojawia się obok loginu i w profilu. Czasy `iat` i `exp` są podane w strefie Europe/Warsaw. Profil pomija `nonce`, `sid` i tokeny logowania.
+
+Tabela `users` przechowuje lokalny identyfikator `user_id`, unikalny identyfikator konta Auth0 `sub`, nazwę i e-mail. Aplikacja aktualizuje dane przy logowaniu. Zmiana adresu e-mail nie zmienia uprawnień. Starsze sesje trafiają do tabeli przy pierwszym użyciu konta po aktualizacji.
+
+## Administratorzy źródeł
+
+1. Osoba, której chcesz przyznać uprawnienia, musi się wcześniej zalogować.
+2. Jako główny administrator otwórz **Źródła → Edytuj** i wybierz konto w polu **Administrator źródła**. Wybór „Bez administratora” odbiera uprawnienia do tego źródła.
+3. Administrator źródła może przeciągać pliki na listę pocztówek lub używać własnych tokenów importu. Przy kilku źródłach domyślnie wybrane jest to o najniższym ID. Można je zmienić na liście lub przekazać w polu formularza `zrodlo_id` w API. Kod `&Nazwa_źródła` w nazwie rewersu ma pierwszeństwo. Próba importu do cudzego źródła wycofuje całą paczkę.
+4. Administrator źródła może edytować i kadrować tylko własne wydania w aktualnie zarządzanych źródłach. Dane wzoru może zmienić, jeśli ma prawo edycji wszystkich jego wydań. Zmiana źródła istniejącego wydania, zarządzanie słownikami i usuwanie duplikatów należą do głównego administratora. Usunięcie duplikatu pozostawia wzór w katalogu.
+
+## Metadane wydania
+
+Import zapisuje datę dodania w UTC (`added_at`) oraz konto użytkownika lub właściciela tokenu (`added_by`). W widoku pocztówki data jest podana w czasie polskim. Osobę dodającą widzi tylko ona sama i główny administrator. Dla wcześniejszych wydań oba pola pozostają puste.
+
+Publiczny licznik `visits` zaczyna się od zera. Przeglądarka zgłasza otwarcie wydania po wyświetleniu jego danych, również przy przejściu strzałkami. Pomija odświeżenia i ponowne pobranie danych po zapisie. Serwer wyklucza głównych administratorów i osobę, która dodała wydanie. Powrót do wydania po obejrzeniu innego liczy się jako kolejna wizyta.
 
 ## Eksport schematu aktualnej bazy
 
@@ -97,7 +112,7 @@ Usunięcie serii jest dostępne wyłącznie przy zerowej liczbie wydań. Wzory b
 
 ### Źródła
 
-Każde wydanie ma własne źródło. Przy pierwszym połączeniu po aktualizacji aplikacja tworzy tabelę `zrodla` i przypisuje dotychczasowe wydania do źródła nr 1 „Kolekcja prywatna” (https://pocztowki.online). Migrację można też wykonać przed uruchomieniem serwera poleceniem `python migrate_sources.py instance/pocztowki.db`. Ponowne uruchomienie zachowuje przypisania.
+Każde wydanie ma własne źródło. Przy pierwszym połączeniu po aktualizacji aplikacja tworzy brakujące tabele `zrodla` i `users`, dodaje metadane wydań, a wydania bez źródła przypisuje do źródła nr 1 „Kolekcja prywatna” (https://pocztowki.online). Migrację można też wykonać przed uruchomieniem serwera poleceniem `python migrate_sources.py instance/pocztowki.db`. Ponowne uruchomienie zachowuje przypisania.
 
 Na stronie „Źródła” (`/sources`) liczba wydań prowadzi do przefiltrowanej listy pocztówek. Administrator może dodawać i edytować źródła oraz usuwać te, do których nie przypisano żadnego wydania. Źródło nr 1 jest chronione przed usunięciem. Źródło wydania można zmienić w edycji pocztówki.
 
@@ -108,7 +123,7 @@ st1001 Deutsches Haus.jpg
 st1002 STENG-87414-gM1 %1942 &Muzeum_Narodowe.jpg
 ```
 
-Kod powstaje z nazwy źródła. Spacje i znaki interpunkcyjne między słowami zastępuje podkreślenie. Wielkość liter nie ma znaczenia. Zmiana nazwy może zmienić kod do kolejnych importów. Bez kodu import wybiera kolekcję prywatną. Nieznany kod, samo `&` lub kilka kodów na jednym rewersie powoduje wycofanie całej paczki.
+Kod powstaje z nazwy źródła. Spacje i znaki interpunkcyjne między słowami zastępuje podkreślenie. Wielkość liter nie ma znaczenia. Zmiana nazwy może zmienić kod do kolejnych importów. U głównego administratora domyślnym źródłem jest kolekcja prywatna. Nieznany kod, samo `&` lub kilka kodów na jednym rewersie powoduje wycofanie całej paczki.
 
 W „Kompletności” czerwona ramka oznacza wzór występujący wyłącznie w źródłach zewnętrznych. „Statystyka” podaje sumy dla całego katalogu, a poniżej liczbę wydań z innych źródeł i liczbę ich unikalnych wzorów. Wzór występujący również w kolekcji prywatnej wlicza się do tej drugiej grupy raz.
 

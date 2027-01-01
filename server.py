@@ -17,6 +17,7 @@ from time import time_ns
 from waitress import serve
 from dotenv import find_dotenv, load_dotenv
 from markdown_it import MarkdownIt
+from accounts import account_access, can_edit, can_edit_pattern, register_user
 from identity import identity_provider, profile_data, profile_fields
 from parsers import pair_scans
 from migrate_sources import ensure_sources
@@ -103,7 +104,21 @@ def get_user_data():
     userinfo = session_profile()
     if not userinfo:
         return {}
-    return {**userinfo, 'is_admin': userinfo.get('sub') in admins}
+    sub = userinfo.get('sub')
+    if not isinstance(sub, str) or not sub:
+        return {}
+    db = get_db()
+    access = account_access(db, sub, admins)
+    if access['user_id'] is None:
+        # Sesja założona przed migracją tabeli users.
+        with db:
+            register_user(db, userinfo)
+        access = account_access(db, sub, admins)
+    picture = userinfo.get('picture')
+    if not isinstance(picture, str) or not picture.startswith('https://') or not valid_web_url(picture):
+        userinfo.pop('picture', None)
+    return {**userinfo, **access}
+
 
 def has_tag(tags, requested_tag):
     return any(tag.strip().casefold() == requested_tag for tag in str(tags or '').split(','))
@@ -122,7 +137,7 @@ def get_db():
 def log_request_info():
     # app.logger.info('Headers: %s', request.headers)
     # app.logger.info('Body: %s', request.get_data())
-    email = get_user_data().get("email", "")
+    email = session_profile().get("email", "")
     ip = request.headers.get('X-Real-Ip', '0.0.0.0')
     app.logger.info('%s (%s) %s %s', ip, email, request.method, request.path)
 
@@ -137,13 +152,19 @@ def close_connection(exception):
 def login():
     if not all((MY_URL, AUTH0_DOMAIN, AUTH0_CLIENT_ID, AUTH0_CLIENT_SECRET, app.secret_key)):
         abort(503, description='Logowanie nie jest skonfigurowane.')
-    return oauth.auth0.authorize_redirect(redirect_uri=f'{MY_URL}/callback')
+    return oauth.auth0.authorize_redirect(redirect_uri=f'{MY_URL}/callback', connection='google-oauth2')
 
 
 @app.route("/callback", methods=["GET", "POST"])
 def callback():
     token = oauth.auth0.authorize_access_token()
-    session["user"] = {"userinfo": profile_data(token.get("userinfo") or {})}
+    claims = profile_data(token.get("userinfo") or {})
+    if not isinstance(claims.get('sub'), str) or not claims['sub']:
+        abort(403)
+    db = get_db()
+    with db:
+        register_user(db, claims)
+    session["user"] = {"userinfo": claims}
     return redirect("/")
 
 @app.route("/logout")
@@ -170,11 +191,12 @@ def userdata():
 
 @app.route('/profile')
 def profile():
+    user = get_user_data()
     claims = session_profile()
-    if not claims:
+    if not user:
         abort(403)
     return render_template(
-        'profile.html', user=get_user_data(), provider=identity_provider(claims),
+        'profile.html', user=user, provider=identity_provider(claims),
         fields=profile_fields(claims),
     ), 200, {'Cache-Control': 'no-store'}
 
@@ -203,8 +225,21 @@ crop_lock = Lock()
 
 @app.route('/api/card/<int:wydanie_id>/scan/<int:img_id>/crop', methods=['POST'])
 def crop_scan(wydanie_id, img_id):
-    if not get_user_data().get('is_admin'):
+    user = get_user_data()
+    if not user.get('can_import'):
         abort(403)
+    db = get_db()
+    card = db.execute(
+        'SELECT awers_id, rewers_id, added_by, zrodlo_id FROM wydanie WHERE wydanie_id = ?', (wydanie_id,)
+    ).fetchone()
+    if not card or img_id not in (card['awers_id'], card['rewers_id']):
+        abort(404)
+    if not can_edit(user, card):
+        abort(403)
+    if not user['is_admin'] and db.execute(
+            'SELECT 1 FROM wydanie WHERE wydanie_id != ? AND ? IN (awers_id, rewers_id) LIMIT 1',
+            (wydanie_id, img_id)).fetchone():
+        return jsonify(error='Ten skan jest współdzielony z innym wydaniem.'), 403
     data = request.get_json(silent=True)
     fields = ('width', 'height', 'left', 'top', 'right', 'bottom')
     if not isinstance(data, dict) or any(type(data.get(k)) is not int for k in fields):
@@ -213,11 +248,6 @@ def crop_scan(wydanie_id, img_id):
     if not (0 <= left < right <= width and 0 <= top < bottom <= height) or (
             right - left == width and bottom - top == height):
         return jsonify(error='Zaznacz fragment skanu.'), 400
-    card = get_db().execute(
-        'SELECT awers_id, rewers_id FROM wydanie WHERE wydanie_id = ?', (wydanie_id,)
-    ).fetchone()
-    if not card or img_id not in tuple(card):
-        abort(404)
 
     path = Path(IMAGE_FOLDER) / f'{img_id}.jpg'
     with crop_lock:
@@ -571,7 +601,7 @@ def ensure_description_columns(conn):
 
 @app.route('/api/markdown/preview', methods=['POST'])
 def preview_markdown():
-    if not get_user_data().get('is_admin'):
+    if not get_user_data().get('can_import'):
         return jsonify(error='Podgląd wymaga uprawnień administratora.'), 403
     try:
         text = validate_markdown(request.get_json(silent=True))
@@ -617,8 +647,35 @@ def api_card_detail(wydanie_id):
         return jsonify({'error': 'Pocztówka nie istnieje'}), 404
 
     card = dict_from_row(row)
+    user = get_user_data()
+    card['can_edit'] = can_edit(user, card)
+    card['can_edit_pattern'] = can_edit_pattern(conn, user, card)
+    creator_id = card.pop('added_by')
+    if creator_id and (user.get('is_admin') or creator_id == user.get('user_id')):
+        creator = conn.execute('SELECT COALESCE(name, email, sub) FROM users WHERE user_id = ?',
+                               (creator_id,)).fetchone()
+        if creator:
+            card['added_by_name'] = creator[0]
     card['wydanie_markdown_html'] = markdown.render(card.get('wydanie_markdown') or '')
-    return jsonify(card)
+    return jsonify(card), 200, {'Cache-Control': 'no-store'}
+
+
+@app.post('/api/card/<int:wydanie_id>/visit')
+def record_visit(wydanie_id):
+    # Osobne zdarzenie po wyświetleniu. Sam odczyt danych API nie jest wizytą.
+    if request.headers.get('X-Card-View') != '1':
+        abort(400)
+    user = get_user_data()
+    db = get_db()
+    with db:
+        if not user.get('is_admin'):
+            db.execute('''UPDATE wydanie SET visits = visits + 1
+                          WHERE wydanie_id = ? AND (added_by IS NULL OR added_by IS NOT ?)''',
+                       (wydanie_id, user.get('user_id')))
+        row = db.execute('SELECT visits FROM wydanie WHERE wydanie_id = ?', (wydanie_id,)).fetchone()
+        if not row:
+            abort(404)
+    return jsonify(visits=row['visits'])
 
 
 def read_integer(data, field, minimum, empty_value):
@@ -806,8 +863,9 @@ def source_code(name):
 def sources():
     query = request.args.get('q', '').strip()
     rows = get_db().execute("""
-        SELECT s.*, COUNT(w.wydanie_id) AS edition_count
+        SELECT s.*, COUNT(w.wydanie_id) AS edition_count, COALESCE(u.name, u.email, u.sub) AS administrator
         FROM zrodla s LEFT JOIN wydanie w ON w.zrodlo_id = s.zrodlo_id
+        LEFT JOIN users u ON u.user_id = s.administrator_id
         GROUP BY s.zrodlo_id
         ORDER BY s.zrodlo_id != 1, s.zrodla_nazwa
     """)
@@ -832,7 +890,8 @@ def edit_source(source_id):
         source = get_db().execute('SELECT * FROM zrodla WHERE zrodlo_id = ?', (source_id,)).fetchone()
         if not source:
             abort(404)
-    return render_template('source_edit.html', source=source, user=user)
+    users = get_db().execute('SELECT * FROM users ORDER BY name COLLATE NOCASE, email, user_id').fetchall()
+    return render_template('source_edit.html', source=source, user=user, users=users), 200, {'Cache-Control': 'no-store'}
 
 
 @app.route('/api/sources', methods=['POST'], defaults={'source_id': None})
@@ -850,9 +909,16 @@ def update_source(source_id):
         return jsonify(error='Podaj poprawny adres HTTP lub HTTPS albo pozostaw pole puste.'), 400
     creating = source_id is None
     try:
+        administrator = read_integer(data, 'administrator_id', 1, None) if 'administrator_id' in data else None
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    try:
         conn = get_db()
         with conn:
             conn.execute('BEGIN IMMEDIATE')
+            if administrator is not None and not conn.execute(
+                    'SELECT 1 FROM users WHERE user_id = ?', (administrator,)).fetchone():
+                return jsonify(error='Wybierz istniejącego użytkownika.'), 400
             code = source_code(name)
             for row in conn.execute('SELECT zrodla_nazwa FROM zrodla WHERE zrodlo_id IS NOT ?', (source_id,)):
                 if source_code(row['zrodla_nazwa']).casefold() == code.casefold():
@@ -865,6 +931,9 @@ def update_source(source_id):
             elif not conn.execute('UPDATE zrodla SET zrodla_nazwa = ?, zrodlo_url = ? WHERE zrodlo_id = ?',
                                   (*values, source_id)).rowcount:
                 return jsonify(error='Źródło nie istnieje.'), 404
+            if 'administrator_id' in data:
+                conn.execute('UPDATE zrodla SET administrator_id = ? WHERE zrodlo_id = ?',
+                             (administrator, source_id))
         return jsonify(success=True, zrodlo_id=source_id), 201 if creating else 200
     except sqlite3.Error:
         app.logger.exception('Nie udało się zapisać źródła %s', source_id)
@@ -1268,8 +1337,9 @@ def update_photographer(author_id):
 
 @app.route('/api/card/<int:wydanie_id>', methods=['PUT'])
 def api_card_update(wydanie_id):
-    """Aktualizacja danych pocztówki przez administratora."""
-    if not get_user_data().get('is_admin'):
+    """Aktualizacja wydania z osobną kontrolą uprawnień do jego wzoru."""
+    user = get_user_data()
+    if not user.get('can_import'):
         return jsonify({'error': 'Edycja wymaga uprawnień administratora.'}), 403
 
     data = request.get_json(silent=True)
@@ -1324,10 +1394,15 @@ def api_card_update(wydanie_id):
         conn = get_db()
         conn.execute('BEGIN IMMEDIATE')
         row = conn.execute(
-            'SELECT wzor_id FROM wydanie WHERE wydanie_id = ?', (wydanie_id,)
+            'SELECT wzor_id, zrodlo_id, added_by FROM wydanie WHERE wydanie_id = ?', (wydanie_id,)
         ).fetchone()
         if row is None:
             return jsonify({'error': 'Nie znaleziono karty.'}), 404
+        user = account_access(conn, user['sub'], admins)
+        if not can_edit(user, row):
+            return jsonify(error='Nie masz uprawnień do edycji tego wydania.'), 403
+        if not user['is_admin'] and references.get('zrodlo_id', row['zrodlo_id']) != row['zrodlo_id']:
+            return jsonify(error='Tylko główny administrator może zmienić źródło wydania.'), 403
 
         for field, table in reference_fields:
             value = references[field]
@@ -1350,13 +1425,20 @@ def api_card_update(wydanie_id):
         pattern_values = {**references, 'wzor_opis': data['wzor_opis']}
         if 'wzor_numer' in data:
             pattern_values['wzor_numer'] = data['wzor_numer']
-        pattern_assignments = ', '.join(f'{column} = ?' for column in pattern_values)
-        pattern_update = conn.execute(
-            f'UPDATE wzory SET {pattern_assignments} WHERE wzor_id = ?',
-            (*pattern_values.values(), row['wzor_id']),
-        )
-        if pattern_update.rowcount != 1:
-            return jsonify({'error': 'Nie znaleziono spójnego wzoru dla wydania.'}), 409
+        if can_edit_pattern(conn, user, row):
+            pattern_assignments = ', '.join(f'{column} = ?' for column in pattern_values)
+            pattern_update = conn.execute(
+                f'UPDATE wzory SET {pattern_assignments} WHERE wzor_id = ?',
+                (*pattern_values.values(), row['wzor_id']),
+            )
+            if pattern_update.rowcount != 1:
+                return jsonify({'error': 'Nie znaleziono spójnego wzoru dla wydania.'}), 409
+        else:
+            # Formularz przesyła też pola tylko do odczytu. Nigdy nie zapisuj ich do wspólnego wzoru.
+            pattern = conn.execute('SELECT * FROM wzory WHERE wzor_id = ?', (row['wzor_id'],)).fetchone()
+            if not pattern or any(str(pattern[key] if pattern[key] is not None else '') !=
+                                  str(value if value is not None else '') for key, value in pattern_values.items()):
+                return jsonify(error='Wzór jest wspólny z innymi wydaniami. Odśwież dane.'), 403
         conn.commit()
         return jsonify({'success': True})
     except sqlite3.Error:
@@ -1406,7 +1488,7 @@ def token_db():
 @app.route('/tokens', methods=['GET', 'POST'])
 def import_tokens():
     user = get_user_data()
-    if not user.get('is_admin'):
+    if not user.get('can_import'):
         abort(403)
     owner = user['sub']
     db = token_db()
@@ -1436,15 +1518,15 @@ def import_tokens():
     return render_template('tokens.html', user=user, tokens=tokens), 200, {'Cache-Control': 'no-store'}
 
 
-def valid_import_token(header):
+def import_token_owner(header):
     match = re.fullmatch(r'(?i:Bearer) +(poc_[A-Za-z0-9_-]{43})', header)
     if not match:
-        return False
+        return None
     row = token_db().execute(
         'SELECT owner FROM import_tokens WHERE digest = ? AND expires > CURRENT_TIMESTAMP',
         (sha256(match[1].encode()).digest(),)
     ).fetchone()
-    return row is not None and row['owner'] in admins
+    return row['owner'] if row else None
 
 
 def find_duplicate_edition(conn, metadata):
@@ -1458,15 +1540,24 @@ def find_duplicate_edition(conn, metadata):
     """, metadata).fetchone()
 
 
+class ImportForbidden(Exception):
+    pass
+
+
 @app.route('/api/cards/import', methods=['POST'])
 def import_cards():
-    if 'Authorization' in request.headers:
-        if not valid_import_token(request.headers['Authorization']):
+    by_token = 'Authorization' in request.headers
+    if by_token:
+        owner = import_token_owner(request.headers['Authorization'])
+        if not owner or not account_access(get_db(), owner, admins)['can_import']:
             return jsonify(error='Nieprawidłowy lub wygasły token importu.'), 401, {
                 'WWW-Authenticate': 'Bearer realm="import"'
             }
-    elif not get_user_data().get('is_admin'):
-        return jsonify({'error': 'Import wymaga uprawnień administratora.'}), 403
+    else:
+        user = get_user_data()
+        if not user.get('can_import'):
+            return jsonify({'error': 'Import wymaga uprawnień administratora.'}), 403
+        owner = user['sub']
 
     try:
         pairs = pair_scans(request.files.getlist('files'), lambda file: file.filename, SQLITE_MAX_INTEGER)
@@ -1478,6 +1569,24 @@ def import_cards():
         warnings = []
         with conn:
             conn.execute('BEGIN IMMEDIATE')
+            # Uprawnienia i właściciel tokenu mogą się zmienić podczas przesyłania plików.
+            if by_token and import_token_owner(request.headers['Authorization']) != owner:
+                return jsonify(error='Token importu stracił ważność.'), 401
+            access = account_access(conn, owner, admins)
+            managed = access['managed_sources']
+            if not access['can_import']:
+                return jsonify(error='Brak uprawnień do importu.'), 403
+            if access['user_id'] is None:
+                # Token głównego administratora utworzony przed migracją.
+                register_user(conn, {'sub': owner})
+                access = account_access(conn, owner, admins)
+            default_source = 1 if access['is_admin'] else next(iter(managed))
+            if 'zrodlo_id' in request.form:
+                default_source = read_integer(request.form, 'zrodlo_id', 1, None)
+                if not conn.execute('SELECT 1 FROM zrodla WHERE zrodlo_id = ?', (default_source,)).fetchone():
+                    raise ValueError('Wybierz istniejące źródło.')
+                if not access['is_admin'] and default_source not in managed:
+                    return jsonify(error='Brak uprawnień do wybranego źródła.'), 403
             try:
                 existing_max = conn.execute(
                     'SELECT max(coalesce(max(awers_id), 0), coalesce(max(rewers_id), 0)) FROM wydanie'
@@ -1497,12 +1606,14 @@ def import_cards():
                 ensure_description_columns(conn)
                 for pair in pairs:
                     front, reverse, metadata = pair.front, pair.reverse, pair.metadata
-                    metadata['zrodlo_id'] = 1
+                    metadata['zrodlo_id'] = default_source
                     if metadata['zrodlo'] is not None:
                         code = metadata['zrodlo']
                         source_id = sources.get(source_code(code).casefold())
                         if source_id is None:
                             raise ValueError(f'Nieznany kod &{code}. Sprawdź kod na stronie „Źródła”.')
+                        if not access['is_admin'] and source_id not in managed:
+                            raise ImportForbidden('Brak uprawnień do źródła z nazwy rewersu.')
                         metadata['zrodlo_id'] = source_id
                     # Korespondencja wyróżnia egzemplarz nawet przy identycznych danych wydania.
                     description = read_markdown(pair.markdown)
@@ -1554,10 +1665,11 @@ def import_cards():
                     edition = conn.execute(
                         'INSERT INTO wydanie (wzor_id, cenzura_id, wydanie_naklad, awers_id, rewers_id, '
                         'wydanie_numer, wydanie_rok, wydanie_cenzura, wydanie_zamowienie, wydanie_tag, '
-                        'wydanie_markdown, zrodlo_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'wydanie_markdown, zrodlo_id, added_by, added_at) '
+                        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)',
                         (pattern_id, censor, print_run, next_id, next_id + 1, metadata['wydanie_numer'],
                          metadata['wydanie_rok'], metadata['wydanie_cenzura'], metadata['wydanie_zamowienie'],
-                         ",".join(tags), description, metadata['zrodlo_id']),
+                         ",".join(tags), description, metadata['zrodlo_id'], access['user_id']),
                     )
                     editions.append(edition.lastrowid)
                     for file in (front, reverse):
@@ -1576,6 +1688,8 @@ def import_cards():
         return jsonify(wydania=editions, warnings=warnings), 201 if editions else 200
     except ValueError as error:
         return jsonify({'error': str(error)}), 400
+    except ImportForbidden as error:
+        return jsonify(error=str(error)), 403
     except (sqlite3.Error, OSError):
         app.logger.exception('Nie udało się zaimportować pocztówek')
         return jsonify({'error': 'Nie udało się zapisać importu.'}), 500
