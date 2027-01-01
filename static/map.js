@@ -1,0 +1,430 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const query = new URLSearchParams(location.search);
+const patternId = query.get('wzor_id');
+const map = L.map('map', {maxZoom: 20, minZoom: 2}).setView([51.248, 22.566], 14);
+const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxNativeZoom: 19, maxZoom: 20,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+}).addTo(map);
+tiles.on('tileerror', () => $('tileError').hidden = false);
+tiles.on('tileload', () => $('tileError').hidden = true);
+const pins = L.layerGroup().addTo(map);
+const sectors = L.layerGroup().addTo(map);
+const editor = $('location');
+let pattern, draft, target, targetPin, radiusCircle, active, controller, placement;
+let overlay, scanURL, corner;
+
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function notify(text = '', error = false) {
+    $('notice').textContent = text;
+    $('notice').classList.toggle('error', error);
+}
+
+async function request(url, options) {
+    const response = await fetch(url, options);
+    if (response.status === 404) throw Error('Nie znaleziono wzoru z wydaniami.');
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw Error(data?.error || 'Nie udało się pobrać danych mapy.');
+    return data;
+}
+
+function title(p) {
+    return [p.miasto_nazwa, [p.wydawca_key, p.wzor_numer].filter(v => v != null).join('-')].filter(Boolean).join(' · ');
+}
+
+function photo(p, point) {
+    const box = element('div', null, 'photo');
+    const card = element('a', 'Zobacz wydanie', 'card-link');
+    card.href = '/view/' + p.wydanie_id;
+    if (p.awers_id) {
+        const imageLink = element('a');
+        imageLink.href = card.href;
+        imageLink.style.display = 'block';
+        const img = element('img');
+        img.alt = 'Awers ' + title(p);
+        img.src = '/images/' + p.awers_id + (patternId ? '.jpg' : '_mini.jpg');
+        imageLink.append(img);
+        box.append(imageLink);
+    }
+    const years = [...new Set([p.rok_od, p.rok_do])].filter(Boolean).join('–');
+    box.append(element('strong', title(p)),
+        element('small', [p.autor_nazwa, p.wydawca_nazwa, years].filter(Boolean).join(' · ')));
+    if (p.wzor_opis) box.append(element('div', p.wzor_opis, 'description'));
+    if (point) {
+        if (point.opis) box.append(element('b', point.opis));
+        box.append(element('small', pointInfo(point)));
+    }
+    box.append(card);
+    if (!patternId) {
+        const link = element('a', 'Mapa wzoru', 'card-link');
+        link.href = '/mapa?wzor_id=' + p.wzor_id;
+        box.append(link);
+    }
+    return box;
+}
+
+function pointInfo(point) {
+    return point.azymut == null ? 'Bez kierunku' :
+        'Azymut ' + point.azymut + '° · kąt ' + point.kat + '° · ' + point.zasieg + ' m';
+}
+
+function icon(text, style = '') {
+    const size = Math.max(28, 10 + String(text).length * 8);
+    return L.divIcon({className: 'pin ' + style, html: String(text), iconSize: [size, size]});
+}
+
+const radians = Math.PI / 180;
+function drawSector(point, selected = false) {
+    const center = [point.lat, point.lon];
+    if (point.azymut == null) return [center];
+    const phi = point.lat * radians;
+    const arc = point.zasieg / 6371000;
+    const steps = 2 * Math.ceil(point.kat / 10);
+    const path = [center];
+    for (let i = 0; i <= steps; i++) {
+        const direction = (point.azymut + point.kat * (i / steps - 0.5)) * radians;
+        const end = Math.asin(Math.sin(phi) * Math.cos(arc) +
+            Math.cos(phi) * Math.sin(arc) * Math.cos(direction));
+        const delta = Math.atan2(Math.sin(direction) * Math.sin(arc) * Math.cos(phi),
+            Math.cos(arc) - Math.sin(phi) * Math.sin(end));
+        path.push([end / radians, point.lon + delta / radians]);
+    }
+    L.polygon(path, {color: selected ? '#a44309' : '#006659', weight: 2, interactive: false,
+        fillColor: selected ? '#ff9e22' : '#12a68d', fillOpacity: 0.25}).addTo(sectors);
+    return path;
+}
+
+function focusOn(path) {
+    if (path.length) map.fitBounds(path, {padding: [38, 38], maxZoom: 17});
+}
+
+function showResults(patterns) {
+    pins.clearLayers();
+    sectors.clearLayers();
+    $('results').replaceChildren();
+    const points = [];
+    let count = 0;
+    for (const p of patterns) {
+        for (const [i, point] of p.locations.entries()) {
+            count++;
+            const path = drawSector(point);
+            for (const coord of path) points.push(coord);
+            const label = patternId ? i + 1 : count;
+            const pin = L.marker(path[0], {icon: icon(label), title: title(p)}).addTo(pins);
+            const open = () => {
+                if (placement) return place(pin.getLatLng());
+                focusOn(path);
+                L.popup({offset: [0, -12], maxWidth: 240}).setLatLng(path[0])
+                    .setContent(photo(p, point)).openOn(map);
+            };
+            pin.on('click', open);
+            const row = element('button', null, 'result');
+            if (!patternId && p.awers_id) {
+                const img = element('img');
+                img.alt = '';
+                img.loading = 'lazy';
+                img.src = '/images/' + p.awers_id + '_mini.jpg';
+                row.append(img);
+            }
+            const text = element('span', label + '. ' + (patternId ? point.opis || 'Ujęcie' : title(p)));
+            if (!patternId) text.append(element('small', point.opis || p.wzor_opis));
+            text.append(element('small', pointInfo(point)));
+            row.append(text);
+            row.onclick = open;
+            $('results').append(row);
+        }
+    }
+    $('counts').textContent = 'Wzory: ' + patterns.length + ' · Lokalizacje: ' + count;
+    if (target) points.push(target);
+    if (radiusCircle) {
+        const bounds = radiusCircle.getBounds();
+        points.push(bounds.getNorthWest(), bounds.getSouthEast());
+    }
+    focusOn(points);
+    if (!count) notify(patternId ? 'Ten wzór nie ma jeszcze lokalizacji.' :
+        'Brak lokalizacji. Zmień filtry lub wybierz wzór z listy „Wzory”, aby zobaczyć jego mapę.');
+}
+
+async function load() {
+    controller?.abort();
+    const current = controller = new AbortController();
+    const params = patternId ? new URLSearchParams({wzor_id: patternId}) : new URLSearchParams(new FormData($('filters')));
+    radiusCircle?.remove();
+    radiusCircle = null;
+    if (target) {
+        const radius = Number($('radius').value);
+        $('targetNote').hidden = Boolean(radius);
+        if (radius) {
+            params.set('promien', radius);
+            radiusCircle = L.circle(target, {radius, color: '#762e74', weight: 2,
+                interactive: false, dashArray: '5 5', fillOpacity: 0.05}).addTo(map);
+        }
+        params.set('lat', target.lat);
+        params.set('lon', target.lng);
+    }
+    notify('Ładowanie mapy…');
+    try {
+        const data = await request('/api/mapa?' + params, {signal: current.signal});
+        if (current !== controller) return;
+        notify();
+        if (patternId) {
+            pattern = data.patterns[0];
+            $('selected').hidden = false;
+            $('reference').replaceChildren(photo(pattern));
+            $('edit').hidden = !data.can_edit;
+            $('edit').textContent = pattern.locations.length ? 'Edytuj lokalizacje' : 'Dodaj lokalizację';
+        }
+        showResults(data.patterns);
+    } catch (error) {
+        if (current === controller) notify(error.message, true);
+    }
+}
+
+function placing(mode, hint) {
+    placement = mode;
+    map.closePopup();
+    $('map').classList.toggle('placing', Boolean(mode));
+    $('instruction').hidden = !mode;
+    $('instruction').replaceChildren();
+    if (corner) {
+        corner.remove();
+        corner = null;
+    }
+    if (mode) {
+        const cancel = element('button', 'Anuluj');
+        cancel.onclick = () => placing(null);
+        $('instruction').append(hint, cancel);
+    }
+}
+
+function pointAt(latlng) {
+    return {lat: +latlng.lat.toFixed(7), lon: +latlng.wrap().lng.toFixed(7)};
+}
+
+function place(latlng) {
+    const mode = placement;
+    if (!mode) return;
+    if (mode === 'northWest') {
+        placing('southEast', 'Wskaż prawy dolny róg planu.');
+        corner = L.circleMarker(latlng, {radius: 6, interactive: false}).addTo(map);
+        return;
+    }
+    if (mode === 'southEast') {
+        const nw = corner.getLatLng();
+        if (nw.lat <= latlng.lat || nw.lng >= latlng.lng) {
+            notify('Drugi róg musi być na południowy wschód od pierwszego.', true);
+            return;
+        }
+        overlay?.remove();
+        overlay = L.imageOverlay(scanURL, [nw, latlng], {opacity: $('opacity').value / 100}).addTo(map);
+        notify();
+    } else if (mode === 'target') {
+        target = latlng.wrap();
+        targetPin?.remove();
+        targetPin = L.marker(target, {icon: icon('×', 'focus'), interactive: false}).addTo(map);
+        $('target').textContent = 'Zmień wskazany punkt';
+        load();
+    } else if (mode === 'add') {
+        draft.push({...pointAt(latlng), azymut: null, kat: 60, zasieg: 200, opis: ''});
+        choose(draft.length - 1);
+    } else if (mode === 'move') {
+        Object.assign(draft[active], pointAt(latlng));
+        choose(active);
+    } else if (mode === 'aim') {
+        const p = draft[active];
+        const from = L.latLng(p.lat, p.lon);
+        const length = from.distanceTo(latlng);
+        if (length < 1 || length > 50000) {
+            notify('Wskaż cel w odległości od 1 m do 50 km.', true);
+            return;
+        }
+        const phi = from.lat * radians, end = latlng.lat * radians;
+        const delta = (latlng.lng - from.lng) * radians;
+        const bearing = Math.atan2(Math.sin(delta) * Math.cos(end),
+            Math.cos(phi) * Math.sin(end) - Math.sin(phi) * Math.cos(end) * Math.cos(delta));
+        p.azymut = +((bearing / radians + 360) % 360).toFixed(2) % 360;
+        p.zasieg = Math.min(50000, Math.ceil(length + 0.1));
+        choose(active);
+    }
+    placing(null);
+}
+map.on('click', event => place(event.latlng));
+
+function redrawDraft() {
+    sectors.clearLayers();
+    pins.clearLayers();
+    draft.forEach((point, index) => {
+        drawSector(point, index === active);
+        const pin = L.marker([point.lat, point.lon], {
+            draggable: !placement, icon: icon(index + 1, index === active ? 'active' : '')
+        }).addTo(pins);
+        pin.on('click', () => {
+            if (placement) return place(pin.getLatLng());
+            if (editor.reportValidity()) choose(index);
+        });
+        pin.on('dragend', () => {
+            if (!editor.reportValidity()) return redrawDraft();
+            Object.assign(point, pointAt(pin.getLatLng()));
+            choose(index);
+        });
+    });
+}
+
+function choose(index) {
+    placing(null);
+    notify();
+    active = index;
+    $('counts').textContent = 'Wzory: 1 · Lokalizacje: ' + draft.length;
+    $('tabs').replaceChildren();
+    draft.forEach((point, i) => {
+        const button = element('button', i + 1);
+        button.title = point.opis || 'Ujęcie ' + (i + 1);
+        button.setAttribute('aria-pressed', String(i === active));
+        button.onclick = () => {
+            if (!editor.reportValidity()) return;
+            choose(i);
+            map.panTo([point.lat, point.lon]);
+        };
+        $('tabs').append(button);
+    });
+    editor.hidden = !draft.length;
+    for (const input of editor.querySelectorAll('input')) {
+        input.disabled = !draft.length;
+        input.value = draft[active]?.[input.name] ?? '';
+    }
+    $('add').disabled = draft.length >= 100;
+    redrawDraft();
+}
+
+function editing(enabled) {
+    placing(null);
+    $('editor').hidden = !enabled;
+    $('edit').hidden = enabled;
+    $('results').hidden = enabled;
+    draft = enabled ? pattern.locations.map(point => ({...point})) : null;
+    if (enabled) {
+        choose(0);
+        if (!draft.length) $('add').click();
+    } else {
+        notify();
+        showResults([pattern]);
+    }
+}
+$('edit').onclick = () => editing(true);
+$('cancel').onclick = () => editing(false);
+$('add').onclick = () => {
+    if (editor.reportValidity()) placing('add', 'Kliknij miejsce wykonania zdjęcia.');
+};
+$('move').onclick = () => placing('move', 'Wskaż nowe miejsce wykonania zdjęcia.');
+$('aim').onclick = () => {
+    if (editor.reportValidity()) placing('aim', 'Kliknij cel zdjęcia, aby ustawić kierunek i zasięg.');
+};
+$('remove').onclick = () => {
+    draft.splice(active, 1);
+    choose(Math.max(0, active - 1));
+};
+editor.onchange = event => {
+    if (['lat', 'lon'].includes(event.target.name) && editor.checkValidity()) {
+        const point = draft[active];
+        map.panTo([point.lat, point.lon]);
+    }
+};
+editor.onsubmit = event => event.preventDefault();
+editor.oninput = () => {
+    if (!editor.checkValidity()) return;
+    for (const input of editor.querySelectorAll('input')) {
+        draft[active][input.name] = input.name === 'opis' ? input.value : input.value === '' ? null : input.valueAsNumber;
+    }
+    redrawDraft();
+};
+$('save').onclick = async () => {
+    if (!editor.reportValidity()) return;
+    placing(null);
+    if (!draft.length && pattern.locations.length && !confirm('Usunąć wszystkie lokalizacje tego wzoru?')) return;
+    $('editor').inert = true;
+    try {
+        await request('/api/wzory/' + pattern.wzor_id + '/lokalizacje', {
+            method: 'PUT', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({original_ids: pattern.locations.map(p => p.id), locations: draft})
+        });
+        editing(false);
+        $('edit').hidden = true;
+        await load();
+    } catch (error) {
+        notify(error.message, true);
+    } finally {
+        $('editor').inert = false;
+    }
+};
+
+$('scan').onchange = () => {
+    const file = $('scan').files[0];
+    if (!file) return;
+    $('clearPlan').click();
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        notify('Wybierz obraz JPG, PNG lub WebP.', true);
+        return;
+    }
+    scanURL = URL.createObjectURL(file);
+    $('preview').onload = () => {
+        $('preview').hidden = $('planOptions').hidden = false;
+        $('align').click();
+    };
+    $('preview').onerror = () => notify('Nie udało się odczytać obrazu.', true);
+    $('preview').src = scanURL;
+};
+$('opacity').oninput = () => overlay?.setOpacity($('opacity').value / 100);
+$('align').onclick = () => placing('northWest', 'Wskaż lewy górny róg planu.');
+$('clearPlan').onclick = () => {
+    placing(null);
+    overlay?.remove();
+    overlay = null;
+    if (scanURL) URL.revokeObjectURL(scanURL);
+    $('scan').value = '';
+    $('preview').hidden = $('planOptions').hidden = true;
+};
+$('target').onclick = () => placing('target', 'Wskaż na mapie budynek lub inny obiekt.');
+$('radius').onchange = () => {
+    if (target) load();
+    else $('target').click();
+};
+$('filters').onsubmit = event => {
+    event.preventDefault();
+    placing(null);
+    load();
+};
+$('filters').onreset = () => {
+    placing(null);
+    target = null;
+    targetPin?.remove();
+    $('targetNote').hidden = true;
+    $('target').textContent = 'Wskaż punkt na mapie';
+    setTimeout(load, 0);
+};
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') placing(null);
+});
+window.addEventListener('beforeunload', event => {
+    if (draft && JSON.stringify(draft) !== JSON.stringify(pattern.locations)) {
+        event.preventDefault();
+        event.returnValue = true;
+    }
+});
+if (patternId) {
+    $('all').hidden = false;
+} else {
+    $('filters').hidden = false;
+    request('/api/filters').then(data => {
+        for (const row of data.autorzy) $('filters').elements.autor_id.add(new Option(row.autor_nazwa, row.autor_id));
+        for (const row of data.wydawcy) $('filters').elements.wydawca_id.add(new Option(row.wydawca_nazwa, row.wydawca_id));
+    }).catch(error => notify(error.message, true));
+}
+load();

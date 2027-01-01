@@ -26,6 +26,16 @@ Katalog będzie dostępny pod `http://localhost:5000`. Skrypt tworzy przykładow
 
 Miniatury w `images/thumbnails/` są odtwarzalne. Aplikacja używa osobnej wersji miniatury po zmianie pliku źródłowego. Starsze wersje można usunąć podczas postoju aplikacji.
 
+### Instalacja obsługi mapy
+
+Mapa i jej testy integracyjne wymagają Pythona z obsługą rozszerzeń SQLite oraz systemowego modułu SpatiaLite. W Debianie i Ubuntu zainstaluj go na serwerze aplikacji przed wdrożeniem.
+
+```sh
+sudo apt install libsqlite3-mod-spatialite
+```
+
+Przed aktualizacją wykonaj kopię bazy. Pierwsze wywołanie `/api/mapa` tworzy w transakcji metadane SpatiaLite, tabelę `wzor_geometria` oraz indeksy przestrzenne RTree. Kolumna `punkt` przechowuje pozycję aparatu (POINT), a `widok` opcjonalne pole widzenia (POLYGON). Obie używają WGS84 (EPSG 4326). Bez modułu API mapy zwróci 503, a pozostałe strony katalogu pozostaną dostępne.
+
 ## Moje konto
 
 Po zalogowaniu kliknij swój login w menu „Moje konto”, aby otworzyć własny profil (`/profile`). Zobaczysz rolę w katalogu, dostawcę tożsamości i pola przekazane przez Auth0 przy ostatnim logowaniu (`openid profile email`). Nazwy pól są widoczne również w oryginale. Zakres danych zależy od dostawcy i konfiguracji Auth0.
@@ -62,6 +72,7 @@ Definicje SQL mogą zawierać komentarze i wartości domyślne — sprawdź plik
 udostępnieniem. Udostępnij wygenerowany `schema.sql` w czacie lub dodaj go do
 repozytorium, aby można było sprawdzić rzeczywisty schemat, w tym pole `aliases`.
 Eksport bazy demonstracyjnej opisuje tylko bazę demonstracyjną.
+Jeśli baza ma już mapę, eksport wymaga modułu SpatiaLite i pomija obiekty generowane przez `map_data.create_map_schema`. Powstaną ponownie przy pierwszym użyciu mapy. Eksport schematu nie jest kopią danych.
 
 ## Testy automatyczne
 
@@ -132,6 +143,20 @@ W „Kompletności” czerwona ramka oznacza wzór występujący wyłącznie w �
 Po zalogowaniu na stronie „Wzory” czerwona ramka oznacza wydanie, dla którego istnieje inne wydanie z tego samego źródła z identycznym numerem, nakładem, pełnym oznaczeniem cenzury, numerem zamówienia i rokiem. Porównanie obejmuje cały katalog, także egzemplarze z korespondencją. Przed usunięciem sprawdź rewersy i opisy. Pasujące wydania są widoczne również poza limitem pięciu kafelków. Link „Porównaj” otwiera drugie wydanie w nowej karcie.
 
 Administrator może wybrać „Usuń duplikat”. Po potwierdzeniu serwer ponownie porównuje wskazaną parę w transakcji. Usuwa tylko wybrane wydanie. Wzór, pliki skanów i drugie wydanie pozostają bez zmian.
+
+### Mapa wzorów
+
+Wybierz **Wzory → Mapa wzoru → Dodaj lokalizację**. Do mapy wzoru można też przejść z widoku pocztówki. Zmiany dotyczą wszystkich wydań wzoru. Zapisywać może główny administrator lub administrator źródła z prawem do edycji każdego wydania tego wzoru.
+
+1. Kliknij miejsce wykonania zdjęcia. Położenie możesz poprawić, przeciągając znacznik lub wpisując współrzędne.
+2. Opcjonalnie wybierz **Wskaż kierunek** i kliknij fotografowany obiekt. Aplikacja wyznaczy azymut od północy zgodnie z ruchem wskazówek zegara i odległość. Dopasuj kąt widzenia (1–180°) i zasięg (1–50 000 m). Aby pozostawić sam punkt, wyczyść azymut.
+3. Dla kolejnego ujęcia wybierz **Dodaj miejsce wykonania zdjęcia**. Każde może mieć osobny opis. Numerowane przyciski przełączają ujęcia. Na końcu kliknij **Zapisz lokalizacje**.
+
+Publiczna **Mapa** (`/mapa`) pokazuje wzory z lokalizacjami. Wybierz znacznik lub wynik na liście, by otworzyć podgląd i przejść do wydania. Filtry obejmują opis, numer wzoru, nazwę miejscowości, fotografa, serię i zakres lat. Wystarczy jedno wydanie z podanego okresu. Rok wydania może się różnić od roku zrobienia zdjęcia.
+
+Po wskazaniu punktu na mapie możesz znaleźć ujęcia, których pole widzenia go obejmuje, lub miejsca wykonania zdjęć w promieniu 50 m, 200 m lub 1 km. Stożki są przybliżone i nie uwzględniają przeszkód.
+
+**Nałóż plan historyczny** pozwala dopasować skan JPG, PNG lub WebP z północą u góry. Wskaż lewy górny i prawy dolny róg planu na mapie i dostosuj krycie. Plik pozostaje w przeglądarce do przeładowania strony. Aplikacja udostępnia lokalnie Leaflet 1.9.4, a przeglądarka pobiera podkład z serwera [OpenStreetMap](https://www.openstreetmap.org/copyright).
 
 ### Pocztówki
 

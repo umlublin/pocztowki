@@ -438,6 +438,11 @@
         author.textContent = `fot: ${p.autor_nazwa || 'nieznany'}`;
         {% if patterns %}
         number.textContent = p.wydawca_wzor_numer;
+        const mapLink = document.createElement('a');
+        mapLink.href = `/mapa?wzor_id=${p.wzor_id}`;
+        mapLink.textContent = 'Mapa wzoru';
+        mapLink.style.fontSize = '0.85em';
+        details.append(mapLink);
         renderEditions(edition, p);
         {% else %}
         number.textContent = p.wydanie_numer || 'Brak numeru';

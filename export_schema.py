@@ -19,6 +19,17 @@ def export_schema(database, output):
             ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1
                                WHEN 'view' THEN 2 ELSE 3 END, name
         """).fetchall()
+    if any(name == 'wzor_geometria' for _, name, _ in rows):
+        # Nie eksportuj tabel pomocniczych RTree ani pustych katalogów EPSG.
+        # SpatiaLite utworzy je wraz z geometriami na pierwsze żądanie mapy.
+        import map_data
+        with closing(sqlite3.connect(':memory:')) as reference:
+            try:
+                map_data.open_map(reference)
+            except map_data.SpatialiteUnavailable as exc:
+                raise ValueError('Eksport schematu z mapą wymaga mod_spatialite.') from exc
+            generated = {r[0] for r in reference.execute('SELECT name FROM sqlite_schema')}
+        rows = [row for row in rows if row[1] not in generated]
     text = '-- Schemat SQLite: definicje obiektów, bez rekordów.\n'
     text += '-- Wewnętrzne obiekty sqlite_* są pomijane.\n\n'
     text += '\n\n'.join(sql.rstrip().rstrip(';') + ';' for _, _, sql in rows) + '\n'
