@@ -3,10 +3,15 @@
 import json
 import math
 import sqlite3
+from functools import lru_cache
+from pathlib import Path
+
+from accounts import UNEDITABLE_EDITION
 
 # Współrzędne obsługiwane przez podkład Web Mercator.
 MAX_LAT = 85.05112878
 MAX_LOCATIONS = 100
+QUEUE_LIMIT = 25
 
 
 class SpatialiteUnavailable(Exception):
@@ -115,11 +120,73 @@ def replace_locations(db, pattern_id, locations):
     """, (dict(item, wzor_id=pattern_id, sector=sector(item)) for item in locations))
 
 
-def map_rows(db, pattern_id=None, args=None):
+def add_location_counts(db, patterns):
+    """Listy katalogu działają również przed inicjalizacją mapy i bez modułu SpatiaLite."""
+    counts = {}
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='wzor_geometria'").fetchone():
+        ids = [row['wzor_id'] for row in patterns]
+        counts = dict(db.execute(f"""
+            SELECT wzor_id, COUNT(*) FROM wzor_geometria
+            WHERE wzor_id IN ({','.join('?' for _ in ids)}) GROUP BY wzor_id
+        """, ids))
+    for row in patterns:
+        row['liczba_lokalizacji'] = counts.get(row['wzor_id'], 0)
+
+
+@lru_cache(maxsize=1)
+def town_centers():
+    centers = {}
+    with Path(__file__).with_name('data').joinpath('geonames-pl.tsv').open(encoding='utf-8') as src:
+        for line in src:
+            if not line.startswith('#'):
+                name, lat, lon = line.split('\t')
+                centers[name.casefold()] = [float(lat), float(lon)]
+    return centers
+
+
+def initial_center(db, town_id):
+    """Początkowy widok mapy, niezależny od zapisanych punktów wzoru."""
+    columns = {row[1] for row in db.execute('PRAGMA table_info(miasta)')}
+    towns = []
+    if town_id is not None:
+        towns.append(db.execute('SELECT * FROM miasta WHERE miasto_id = ?', (town_id,)).fetchone())
+    if 'default' in columns:
+        towns.append(db.execute("""
+            SELECT * FROM miasta WHERE lower("default") IN ('1', 'true') ORDER BY miasto_id LIMIT 1
+        """).fetchone())
+    for town in towns:
+        if not town or not town['miasto_nazwa']:
+            continue
+        name = town['miasto_nazwa']
+        coords = town_centers().get(name.strip().casefold())
+        if coords:
+            return dict(name=name, coords=coords, geonames=True)
+        # Małe miejscowości spoza wykazu mogą już mieć opisane ujęcia.
+        lat, lon = db.execute("""
+            SELECT AVG(Y(g.punkt)), AVG(X(g.punkt))
+            FROM wzor_geometria g JOIN wzory w ON w.wzor_id = g.wzor_id
+            WHERE w.miasto_id = ?
+        """, (town['miasto_id'],)).fetchone()
+        if lat is not None:
+            return dict(name=name, coords=[lat, lon])
+    return None
+
+
+def map_rows(db, pattern_id=None, args=None, *, queue_user=None, offset=0):
     """Jeden wiersz na ujęcie niezależnie od liczby wydań wzoru."""
     args = args or {}
     where, editions, params = [], [], {}
-    if pattern_id is not None:
+    order = 'w.wzor_id, g.id'
+    total = 'NULL'
+    if queue_user is not None:
+        where.append('g.id IS NULL')
+        if not queue_user['is_admin']:
+            params['owner'] = queue_user['user_id']
+            where.append(f'NOT EXISTS ({UNEDITABLE_EDITION.format(pattern="w.wzor_id")})')
+        params.update(limit=QUEUE_LIMIT, offset=offset)
+        order = 'm.miasto_nazwa, p.wydawca_key, w.wzor_numer, w.wzor_id LIMIT :limit OFFSET :offset'
+        total = 'COUNT(*) OVER ()'
+    elif pattern_id is not None:
         where.append('w.wzor_id = :pattern')
         params['pattern'] = pattern_id
     else:
@@ -129,7 +196,7 @@ def map_rows(db, pattern_id=None, args=None):
         where.append("""(instr(casefold(g.opis), :q) OR instr(casefold(w.wzor_opis), :q)
                       OR instr(casefold(m.miasto_nazwa), :q)
                       OR instr(casefold(COALESCE(p.wydawca_key, '') || '-' || w.wzor_numer), :q))""")
-    for field in ('autor_id', 'wydawca_id'):
+    for field in ('autor_id', 'wydawca_id', 'miasto_id'):
         if args.get(field):
             where.append(f'w.{field} = :{field}')
             params[field] = args[field]
@@ -145,7 +212,7 @@ def map_rows(db, pattern_id=None, args=None):
         editions.append('CAST(wydanie_rok AS INTEGER) > 0')
     if pattern_id is not None:
         editions.append('wzor_id = :pattern')
-    else:
+    elif queue_user is None:
         editions.append('wzor_id IN (SELECT wzor_id FROM wzor_geometria)')
     if 'lat' in args or 'lon' in args or args.get('promien'):
         try:
@@ -173,9 +240,9 @@ def map_rows(db, pattern_id=None, args=None):
                                       MIN(wydanie_id)) AS wydanie_id,
                    MIN(NULLIF(CAST(wydanie_rok AS INTEGER), 0)) AS rok_od,
                    MAX(NULLIF(CAST(wydanie_rok AS INTEGER), 0)) AS rok_do
-            FROM wydanie WHERE {' AND '.join(editions)} GROUP BY wzor_id
+            FROM wydanie WHERE {' AND '.join(editions) or '1'} GROUP BY wzor_id
         )
-        SELECT w.wzor_id, w.wzor_numer, w.wzor_opis, p.wydawca_key, p.wydawca_nazwa,
+        SELECT {total} AS total, w.miasto_id, w.wzor_id, w.wzor_numer, w.wzor_opis, p.wydawca_key, p.wydawca_nazwa,
                a.autor_nazwa, m.miasto_nazwa, e.wydanie_id, e.awers_id, d.rok_od, d.rok_do,
                g.id, g.opis, g.azymut, g.kat, g.zasieg, X(g.punkt) AS lon, Y(g.punkt) AS lat
         FROM wzory w JOIN matching d ON d.wzor_id = w.wzor_id
@@ -184,5 +251,5 @@ def map_rows(db, pattern_id=None, args=None):
         LEFT JOIN wydawcy p ON p.wydawca_id = w.wydawca_id
         LEFT JOIN miasta m ON m.miasto_id = w.miasto_id
         LEFT JOIN wzor_geometria g ON g.wzor_id = w.wzor_id
-        WHERE {' AND '.join(where)} ORDER BY w.wzor_id, g.id
+        WHERE {' AND '.join(where)} ORDER BY {order}
     """, params).fetchall()

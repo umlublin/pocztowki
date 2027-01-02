@@ -1,0 +1,35 @@
+<style>
+    a.location-link { display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;
+        font-size:.85rem; line-height:1.5; color:#12695f; text-decoration:none }
+    a.location-link:hover .location-title, a.location-link:focus-visible .location-title { text-decoration:underline }
+    .location-link small { color:#64727e; font-size:.8rem }
+    .location-link b { background:#e2f2ef; border-radius:12px; min-width:1.55em; text-align:center }
+    .location-link svg { flex:none }
+</style>
+<template id="locationTemplate">
+    <span class="location-title">Lokalizacja na mapie</span>
+    <svg aria-hidden="true" width="15" height="18" viewBox="0 0 16 20" fill="currentColor">
+        <path d="M8 20C6 17 0 11 0 8a8 8 0 1 1 16 0c0 3-6 9-8 12Z"/>
+        <circle cx="8" cy="8" r="3" fill="white"/>
+    </svg>
+</template>
+<script>
+    function setLocationLink(link, pattern) {
+        const count = pattern.liczba_lokalizacji;
+        link.href = '/mapa?wzor_id=' + encodeURIComponent(pattern.wzor_id);
+        link.className = 'location-link';
+        link.replaceChildren(document.getElementById('locationTemplate').content.cloneNode(true));
+        if (!count) {
+            link.querySelector('svg').remove();
+            const missing = document.createElement('small');
+            missing.textContent = '· Brak lokalizacji';
+            link.append(missing);
+        } else if (count > 1) {
+            const badge = document.createElement('b');
+            badge.textContent = count;
+            link.append(badge);
+        }
+        link.setAttribute('aria-label', 'Lokalizacja na mapie. ' +
+            (count ? 'Liczba lokalizacji: ' + count : 'Brak lokalizacji'));
+    }
+</script>

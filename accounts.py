@@ -29,13 +29,18 @@ def can_edit(user, card):
     ))
 
 
+# Wspólny wzór można zmieniać tylko mając prawo do każdego jego wydania.
+UNEDITABLE_EDITION = """
+    SELECT 1 FROM wydanie ed LEFT JOIN zrodla s ON ed.zrodlo_id = s.zrodlo_id
+    WHERE ed.wzor_id = {pattern} AND (ed.added_by IS NOT :owner OR s.administrator_id IS NOT :owner)
+"""
+
+
 def can_edit_pattern(db, user, card):
     if user.get('is_admin'):
         return True
     if not can_edit(user, card):
         return False
-    # Wspólny wzór można zmieniać tylko mając prawo do każdego jego wydania.
-    return db.execute("""
-        SELECT 1 FROM wydanie w LEFT JOIN zrodla s ON w.zrodlo_id = s.zrodlo_id
-        WHERE w.wzor_id = ? AND (w.added_by IS NOT ? OR s.administrator_id IS NOT ?) LIMIT 1
-    """, (card['wzor_id'], user['user_id'], user['user_id'])).fetchone() is None
+    return db.execute(UNEDITABLE_EDITION.format(pattern=':pattern'), {
+        'pattern': card['wzor_id'], 'owner': user['user_id'],
+    }).fetchone() is None

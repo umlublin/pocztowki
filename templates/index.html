@@ -178,17 +178,15 @@
             font-size: .85rem;
             line-height: 1.5;
         }
-        .pattern-link {
-            color: #12695f;
-            font-size: 1rem;
-            font-weight: bold;
-        }
+        .pattern-link { color:#12695f; text-decoration:none; white-space:nowrap; }
+        .pattern-link:hover, .pattern-link:focus-visible { text-decoration:underline; }
         {% endif %}
         {% endif %}
     </style>
 </head>
 <body>
 {% include 'session_header.html' %}
+{% if patterns %}{% include 'location_link.html' %}{% endif %}
 <div class="container">
     <header>
         <h1 style="text-align:center; color:#2c3e50;">{{ page_title }}</h1>
@@ -439,9 +437,7 @@
         {% if patterns %}
         number.textContent = p.wydawca_wzor_numer;
         const mapLink = document.createElement('a');
-        mapLink.href = `/mapa?wzor_id=${p.wzor_id}`;
-        mapLink.textContent = 'Mapa wzoru';
-        mapLink.style.fontSize = '0.85em';
+        setLocationLink(mapLink, p);
         details.append(mapLink);
         renderEditions(edition, p);
         {% else %}
@@ -458,8 +454,10 @@
             const link = document.createElement('a');
             link.className = 'pattern-link';
             link.href = `{{ url_for('patterns') }}?wzor_id=${encodeURIComponent(p.wzor_id)}`;
-            link.textContent = `wzór: ${p.wydawca_wzor_numer}`;
-            edition.append(link);
+            link.textContent = p.wydawca_wzor_numer;
+            const line = document.createElement('div');
+            line.append('wzór: ', link);
+            edition.append(line);
         }
         appendEditionDetails(edition, p, 'nieznany');
         {% endif %}

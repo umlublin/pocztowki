@@ -70,3 +70,14 @@ details p { margin:8px 0 }
     #instruction { bottom:24px; font-size:13px }
     #map .leaflet-control-attribution { font-size:10px }
 }
+[hidden] { display:none !important }
+.modes { display:flex; background:#edf3f3; border-radius:7px; padding:3px; gap:3px }
+.modes a { padding:5px 10px; text-decoration:none; font-size:14px; font-weight:600; border-radius:5px }
+.modes a[aria-current] { color:white; background:#12695f }
+.modes a:not([aria-current]):hover { background:#dcece9 }
+#queueHint { border-left:3px solid #12695f; padding-left:10px }
+#queueNav { position:sticky; top:-16px; background:white; padding:8px 0; z-index:1 }
+#queueNav .buttons { margin-bottom:4px }
+#queueNav #saveNext { margin-bottom:0 }
+#queueNav button, #pager button { padding:7px; font-size:13px }
+#pager button:disabled, #saveNext:disabled { cursor:default }

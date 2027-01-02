@@ -2,7 +2,9 @@
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
-const patternId = query.get('wzor_id');
+const queue = query.get('tryb') === 'oznaczanie';
+const patternId = queue ? null : query.get('wzor_id');
+let offset = 0, queueIndex = 0, queueLimit, queueFilters = new URLSearchParams();
 const map = L.map('map', {maxZoom: 20, minZoom: 2}).setView([51.248, 22.566], 14);
 const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxNativeZoom: 19, maxZoom: 20,
@@ -26,6 +28,7 @@ function element(tag, text, className) {
 function notify(text = '', error = false) {
     $('notice').textContent = text;
     $('notice').classList.toggle('error', error);
+    if (error) $('notice').scrollIntoView({block: 'nearest'});
 }
 
 async function request(url, options) {
@@ -50,7 +53,7 @@ function photo(p, point) {
         imageLink.style.display = 'block';
         const img = element('img');
         img.alt = 'Awers ' + title(p);
-        img.src = '/images/' + p.awers_id + (patternId ? '.jpg' : '_mini.jpg');
+        img.src = '/images/' + p.awers_id + (patternId || queue ? '.jpg' : '_mini.jpg');
         imageLink.append(img);
         box.append(imageLink);
     }
@@ -63,8 +66,8 @@ function photo(p, point) {
         box.append(element('small', pointInfo(point)));
     }
     box.append(card);
-    if (!patternId) {
-        const link = element('a', 'Mapa wzoru', 'card-link');
+    if (!patternId && !queue) {
+        const link = element('a', 'Lokalizacja na mapie', 'card-link');
         link.href = '/mapa?wzor_id=' + p.wzor_id;
         box.append(link);
     }
@@ -106,6 +109,90 @@ function focusOn(path) {
     if (path.length) map.fitBounds(path, {padding: [38, 38], maxZoom: 17});
 }
 
+function centerOnTown(center) {
+    if (center) {
+        map.setView(center.coords, 14, {animate: false});
+    } else {
+        map.setView([52, 19], 6, {animate: false});
+    }
+    $('centerNote').textContent = center ? 'Widok początkowy · ' + center.name :
+        'Brak współrzędnych miejscowości. Wskaż miejsce na mapie.';
+    if (center?.geonames) {
+        const source = element('a', 'GeoNames');
+        source.href = 'https://www.geonames.org/';
+        source.target = '_blank';
+        source.rel = 'noopener';
+        $('centerNote').append(' · ', source);
+    }
+    $('centerNote').hidden = false;
+}
+
+function resultButton(p, label, description, onClick) {
+    const row = element('button', null, 'result');
+    if (!patternId && p.awers_id) {
+        const img = element('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.src = '/images/' + p.awers_id + '_mini.jpg';
+        row.append(img);
+    }
+    const text = element('span', label);
+    if (description) text.append(element('small', description));
+    row.append(text);
+    row.onclick = onClick;
+    return row;
+}
+
+function showQueue({patterns, total, limit}) {
+    $('counts').textContent = 'Do oznaczenia: ' + total;
+    $('results').replaceChildren();
+    $('pager').hidden = total <= limit;
+    $('previousPage').disabled = offset === 0;
+    $('nextPage').disabled = offset + limit >= total;
+    $('previousPage').onclick = () => { offset -= limit; load(); };
+    $('nextPage').onclick = () => { offset += limit; load(); };
+    $('start').hidden = !patterns.length;
+    $('start').onclick = () => openQueue(patterns[0], offset);
+    for (const [i, p] of patterns.entries()) {
+        const index = offset + i;
+        $('results').append(resultButton(p, (index + 1) + '. ' + title(p), p.wzor_opis,
+            () => openQueue(p, index)));
+    }
+    if (!total) notify('Brak wzorów do oznaczenia dla wybranych filtrów.');
+}
+
+async function openQueue(item, index) {
+    controller?.abort();
+    const current = controller = new AbortController();
+    try {
+        const data = await request('/api/mapa?wzor_id=' + item.wzor_id, {signal: current.signal});
+        if (current !== controller) return;
+        if (!data.can_edit || data.patterns[0].locations.length) {
+            await load();
+            notify('Lista się zmieniła. Wybierz inny wzór.');
+            return;
+        }
+        queueIndex = index;
+        pattern = data.patterns[0];
+        $('filters').hidden = $('pager').hidden = true;
+        $('selected').hidden = false;
+        $('reference').replaceChildren(photo(pattern));
+        centerOnTown(data.center);
+        editing(true);
+        $('selected').parentElement.scrollTop = 0;
+    } catch (error) {
+        if (current === controller) notify(error.message, true);
+    }
+}
+
+function leaveQueue(next = null) {
+    if (draft.length && !confirm('Porzucić niezapisane lokalizacje?')) return;
+    editing(false);
+    load(next);
+}
+$('backQueue').onclick = () => leaveQueue();
+$('skip').onclick = () => leaveQueue(queueIndex + 1);
+
 function showResults(patterns) {
     pins.clearLayers();
     sectors.clearLayers();
@@ -126,20 +213,9 @@ function showResults(patterns) {
                     .setContent(photo(p, point)).openOn(map);
             };
             pin.on('click', open);
-            const row = element('button', null, 'result');
-            if (!patternId && p.awers_id) {
-                const img = element('img');
-                img.alt = '';
-                img.loading = 'lazy';
-                img.src = '/images/' + p.awers_id + '_mini.jpg';
-                row.append(img);
-            }
-            const text = element('span', label + '. ' + (patternId ? point.opis || 'Ujęcie' : title(p)));
-            if (!patternId) text.append(element('small', point.opis || p.wzor_opis));
-            text.append(element('small', pointInfo(point)));
-            row.append(text);
-            row.onclick = open;
-            $('results').append(row);
+            const heading = label + '. ' + (patternId ? point.opis || 'Ujęcie' : title(p));
+            const description = patternId ? '' : point.opis || p.wzor_opis;
+            $('results').append(resultButton(p, heading, description, open));
         }
     }
     $('counts').textContent = 'Wzory: ' + patterns.length + ' · Lokalizacje: ' + count;
@@ -153,10 +229,18 @@ function showResults(patterns) {
         'Brak lokalizacji. Zmień filtry lub wybierz wzór z listy „Wzory”, aby zobaczyć jego mapę.');
 }
 
-async function load() {
+async function load(next = null) {
     controller?.abort();
     const current = controller = new AbortController();
-    const params = patternId ? new URLSearchParams({wzor_id: patternId}) : new URLSearchParams(new FormData($('filters')));
+    const filters = queue ? queueFilters : new FormData($('filters'));
+    const params = new URLSearchParams(patternId ? {wzor_id: patternId} : filters);
+    if (queue) {
+        if (next !== null) offset = Math.floor(next / queueLimit) * queueLimit;
+        params.set('bez_lokalizacji', '1');
+        params.set('offset', offset);
+        $('results').replaceChildren();
+        $('start').hidden = $('pager').hidden = true;
+    }
     radiusCircle?.remove();
     radiusCircle = null;
     if (target) {
@@ -175,7 +259,23 @@ async function load() {
         const data = await request('/api/mapa?' + params, {signal: current.signal});
         if (current !== controller) return;
         notify();
+        if (queue) {
+            queueLimit = data.limit;
+            if (offset && !data.patterns.length) {
+                offset = 0;
+                return load(next === null ? null : 0);
+            }
+            showQueue(data);
+            if (next !== null && data.total) {
+                if (next >= data.total && offset) return load(0);
+                const index = next % data.total;
+                return openQueue(data.patterns[index - offset], index);
+            }
+            return;
+        }
         if (patternId) {
+            $('centerNote').hidden = true;
+            if (!data.patterns[0].locations.length) centerOnTown(data.center);
             pattern = data.patterns[0];
             $('selected').hidden = false;
             $('reference').replaceChildren(photo(pattern));
@@ -282,7 +382,8 @@ function choose(index) {
     placing(null);
     notify();
     active = index;
-    $('counts').textContent = 'Wzory: 1 · Lokalizacje: ' + draft.length;
+    if (!queue) $('counts').textContent = 'Wzory: 1 · Lokalizacje: ' + draft.length;
+    $('saveNext').disabled = $('save').disabled = queue && !draft.length;
     $('tabs').replaceChildren();
     draft.forEach((point, i) => {
         const button = element('button', i + 1);
@@ -307,12 +408,19 @@ function choose(index) {
 function editing(enabled) {
     placing(null);
     $('editor').hidden = !enabled;
+    $('queueNav').hidden = !queue || !enabled;
+    $('cancel').hidden = queue;
     $('edit').hidden = enabled;
     $('results').hidden = enabled;
     draft = enabled ? pattern.locations.map(point => ({...point})) : null;
     if (enabled) {
         choose(0);
         if (!draft.length) $('add').click();
+    } else if (queue) {
+        pins.clearLayers();
+        sectors.clearLayers();
+        $('selected').hidden = true;
+        $('filters').hidden = false;
     } else {
         notify();
         showResults([pattern]);
@@ -345,11 +453,13 @@ editor.oninput = () => {
     }
     redrawDraft();
 };
-$('save').onclick = async () => {
+$('save').onclick = () => save(false);
+$('saveNext').onclick = () => save(true);
+async function save(advance) {
     if (!editor.reportValidity()) return;
     placing(null);
     if (!draft.length && pattern.locations.length && !confirm('Usunąć wszystkie lokalizacje tego wzoru?')) return;
-    $('editor').inert = true;
+    $('editor').inert = $('queueNav').inert = $('map').inert = true;
     try {
         await request('/api/wzory/' + pattern.wzor_id + '/lokalizacje', {
             method: 'PUT', headers: {'Content-Type': 'application/json'},
@@ -357,13 +467,13 @@ $('save').onclick = async () => {
         });
         editing(false);
         $('edit').hidden = true;
-        await load();
+        await load(advance ? queueIndex : null);
     } catch (error) {
         notify(error.message, true);
     } finally {
-        $('editor').inert = false;
+        $('editor').inert = $('queueNav').inert = $('map').inert = false;
     }
-};
+}
 
 $('scan').onchange = () => {
     const file = $('scan').files[0];
@@ -399,10 +509,14 @@ $('radius').onchange = () => {
 $('filters').onsubmit = event => {
     event.preventDefault();
     placing(null);
+    offset = 0;
+    if (queue) queueFilters = new URLSearchParams(new FormData($('filters')));
     load();
 };
 $('filters').onreset = () => {
     placing(null);
+    offset = 0;
+    queueFilters = new URLSearchParams();
     target = null;
     targetPin?.remove();
     $('targetNote').hidden = true;
@@ -418,11 +532,16 @@ window.addEventListener('beforeunload', event => {
         event.returnValue = true;
     }
 });
-if (patternId) {
-    $('all').hidden = false;
-} else {
+if (!patternId) {
+    if (queue) {
+        $('save').textContent = 'Zapisz i wróć do listy';
+        $('save').classList.remove('primary');
+    }
     $('filters').hidden = false;
+    $('spatialFilters').hidden = queue;
+    $('queueHint').hidden = !queue;
     request('/api/filters').then(data => {
+        for (const row of data.miasta) $('filters').elements.miasto_id.add(new Option(row.miasto_nazwa, row.miasto_id));
         for (const row of data.autorzy) $('filters').elements.autor_id.add(new Option(row.autor_nazwa, row.autor_id));
         for (const row of data.wydawcy) $('filters').elements.wydawca_id.add(new Option(row.wydawca_nazwa, row.wydawca_id));
     }).catch(error => notify(error.message, true));

@@ -57,6 +57,7 @@
 <body>
 {% if user.can_import %}{% include 'crop.html' %}{% endif %}
 {% include 'session_header.html' %}
+{% include 'location_link.html' %}
 <!-- Modal -->
 <div id="imageModal">
     <span class="close-modal">&times;</span>
@@ -88,7 +89,8 @@
                 <p style="font-size: 1.1em; font-style: italic;" id="opisWzoru"></p>
 
                 <div class="data-row"><span class="data-label">Nr wydania:</span> <span id="wzorFull"></span></div>
-                <div class="data-row"><span class="data-label">Numer wzoru:</span> <span id="numerWzoruContainer"></span> · <a id="mapLink">Mapa wzoru</a></div>
+                <div class="data-row"><span class="data-label">Numer wzoru:</span> <span id="numerWzoruContainer"></span></div>
+                <div class="data-row"><a id="mapLink"></a></div>
                 <div class="data-row"><span class="data-label">Fotograf:</span> <span id="autorContainer"></span></div>
                 <div class="data-row"><span class="data-label">Rok:</span> <span id="yearVal"></span></div>
                 <div class="data-row"><span class="data-label">Nakład:</span> <span id="nakladVal"></span></div>
@@ -326,9 +328,7 @@
         numberLink.textContent = `${p.wydawca_key ?? ""}-${p.wzor_numer}`;
         document.getElementById('numerWzoruContainer').replaceChildren(numberLink);
 
-        const mapLink = document.getElementById('mapLink');
-        mapLink.href = `/mapa?wzor_id=${p.wzor_id}`;
-        mapLink.textContent = p.can_edit_pattern ? 'Mapa i edycja lokalizacji' : 'Mapa wzoru';
+        setLocationLink(document.getElementById('mapLink'), p);
         const authorContainer = document.getElementById('autorContainer');
         authorContainer.textContent = '-';
         if (p.autor_nazwa) {
