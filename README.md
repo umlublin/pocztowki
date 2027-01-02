@@ -146,13 +146,17 @@ Administrator może wybrać „Usuń duplikat”. Po potwierdzeniu serwer ponown
 
 ### Mapa wzorów
 
-Wybierz **Wzory → Lokalizacja na mapie → Dodaj lokalizację**. Na liście wzorów i w widoku pocztówki pinezka oznacza zapisane ujęcie. Przy kilku ujęciach obok pinezki widać ich liczbę. Wzory bez punktów mają opis „Brak lokalizacji”. Do mapy wzoru można też przejść z widoku pocztówki. Zmiany dotyczą wszystkich wydań wzoru. Zapisywać może główny administrator lub administrator źródła z prawem do edycji każdego wydania tego wzoru.
+Na liście **Wzory** wiersz „Lokalizacja” zawiera pinezkę prowadzącą do mapy. Przy kilku miejscach widać też ich liczbę. Gdy nie ma jeszcze punktów, osoba z prawem edycji może kliknąć **dodaj**, a pozostali widzą „brak”. Do mapy można też przejść z widoku pocztówki. W „Statystyce” każdy wzór z co najmniej jedną lokalizacją liczy się jako jedno zdjęcie z lokalizacją.
+
+Zmiany dotyczą wszystkich wydań wzoru. Zapisywać może główny administrator lub administrator źródła z prawem do edycji każdego wydania tego wzoru.
 
 1. Kliknij miejsce wykonania zdjęcia. Położenie możesz poprawić, przeciągając znacznik lub wpisując współrzędne.
-2. Opcjonalnie wybierz **Wskaż kierunek** i kliknij fotografowany obiekt. Aplikacja wyznaczy azymut od północy zgodnie z ruchem wskazówek zegara i odległość. Dopasuj kąt widzenia (1–180°) i zasięg (1–50 000 m). Aby pozostawić sam punkt, wyczyść azymut.
+2. Opcjonalnie wybierz **Wskaż kierunek** i kliknij fotografowany obiekt. Aplikacja wyznaczy azymut od północy zgodnie z ruchem wskazówek zegara i odległość. Przeciągnij okrągły uchwyt na łuku stożka, aby zmienić kierunek i zasięg bez przesuwania aparatu. W formularzu możesz też wpisać azymut, kąt widzenia (1–180°) i zasięg (1–50 000 m). Aby pozostawić sam punkt, wyczyść azymut.
 3. Dla kolejnego ujęcia wybierz **Dodaj miejsce wykonania zdjęcia**. Każde może mieć osobny opis. Numerowane przyciski przełączają ujęcia. Na końcu kliknij **Zapisz lokalizacje**.
 
-W trybie **Mapa → Do oznaczenia** administrator widzi tylko wzory bez lokalizacji, które ma prawo edytować. Można ograniczyć listę np. do miejscowości i serii, wybrać dowolną miniaturę lub zacząć od pierwszego wzoru. Po kliknięciu miejsca na mapie użyj **Zapisz i przejdź dalej**. Wzór znika z kolejki, a następny otwiera się z zachowaniem filtrów. **Pomiń** pozostawia wzór na liście.
+Kliknij miniaturę na mapie lub liście, by otworzyć zdjęcie na pełnym ekranie. Kliknij ponownie, wybierz × lub naciśnij Esc, aby wrócić do tego samego widoku bez utraty zmian.
+
+W trybie **Mapa → Do oznaczenia** administrator widzi tylko wzory bez lokalizacji, które ma prawo edytować. Można ograniczyć listę np. do miejscowości i serii, kliknąć nazwę dowolnego wzoru lub zacząć od pierwszego wzoru. Po kliknięciu miejsca na mapie użyj **Zapisz i przejdź dalej**. Wzór znika z kolejki, a następny otwiera się z zachowaniem filtrów. **Pomiń** pozostawia wzór na liście.
 
 Gdy wzór nie ma punktów, mapa otwiera się na przypisanej miejscowości, a w razie jej braku na miejscowości domyślnej. Wyśrodkowanie mapy nie zapisuje lokalizacji. Dla miejscowości spoza wykazu aplikacja wykorzystuje średnie współrzędne ujęć innych wzorów z tej samej miejscowości. Jeśli to niemożliwe, próbuje miejscowości domyślnej, a w ostateczności pokazuje całą Polskę.
 

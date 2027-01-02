@@ -1078,7 +1078,7 @@ class CatalogTest(unittest.TestCase):
         self.database.unlink()
         with closing(sqlite3.connect(self.database)) as db:
             db.executescript((Path(server.app.root_path) / 'schema.sql').read_text(encoding='utf-8'))
-        self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 5)
+        self.assertEqual(self.client.get('/statystyka').data.count(b'<dd>0</dd>'), 6)
         self.assertIn('nie ma jeszcze serii', self.client.get('/kompletnosc').get_data(as_text=True))
         self.login('demo-admin')
         result = self.client.post('/api/photographers', json={'autor_nazwa': 'Jan Test'})

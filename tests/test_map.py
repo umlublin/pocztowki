@@ -75,6 +75,41 @@ class PatternMapTest(MapTestCase):
         self.assertEqual(self.save([self.other], ids).status_code, 200)
         self.assertEqual(counts(), [1, 1, 1, 0])
 
+    def test_pattern_list_permissions_include_all_editions(self):
+        def editable():
+            rows = self.client.get('/api/search?group=wzor&rok=1965').get_json()
+            return {p['wzor_id']: p['can_edit_pattern'] for p in rows}
+
+        self.assertEqual(editable(), {1: False, 2: False})
+        owner = self.login('owner')
+        self.assertEqual(editable(), {1: False, 2: False})
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE zrodla SET administrator_id = ? WHERE zrodlo_id = 1', (owner,))
+            db.execute('UPDATE wydanie SET added_by = ?', (owner,))
+            # Cudze wydanie poza filtrem i poza pięcioma pierwszymi kafelkami.
+            db.execute('UPDATE wydanie SET wydanie_rok = 1970, added_by = NULL WHERE wydanie_id = 10')
+        self.assertEqual(editable(), {1: False, 2: True})
+        self.login()
+        self.assertEqual(editable(), {1: True, 2: True})
+
+    def test_statistics_count_patterns_once_across_points_and_editions(self):
+        def check(count):
+            html = self.client.get('/statystyka').get_data(as_text=True)
+            self.assertIn(f'<dt>Zdjęcia z lokalizacją</dt><dd>{count}</dd>', html)
+
+        check(0)
+        self.login()
+        self.assertEqual(self.save([self.east, self.other]).status_code, 200)
+        check(1)
+        result = self.client.put('/api/wzory/2/lokalizacje', json={
+            'original_ids': [], 'locations': [self.other],
+        })
+        self.assertEqual(result.status_code, 200)
+        check(2)
+        ids = [row['id'] for row in self.patterns(wzor_id=1)[0]['locations']]
+        self.assertEqual(self.save([], ids).status_code, 200)
+        check(1)
+
     def test_initial_center_uses_assigned_then_default_town_without_adding_pins(self):
         def view():
             return self.client.get('/api/mapa?wzor_id=2').get_json()

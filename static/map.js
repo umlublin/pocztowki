@@ -43,20 +43,33 @@ function title(p) {
     return [p.miasto_nazwa, [p.wydawca_key, p.wzor_numer].filter(v => v != null).join('-')].filter(Boolean).join(' · ');
 }
 
+const viewer = $('photoViewer');
+viewer.onclick = () => viewer.close();
+viewer.onclose = () => $('fullPhoto').removeAttribute('src');
+
+function thumbnail(p) {
+    const button = element('button', null, 'zoom-photo');
+    button.type = 'button';
+    button.title = 'Powiększ zdjęcie';
+    button.setAttribute('aria-haspopup', 'dialog');
+    const img = element('img');
+    img.loading = 'lazy';
+    img.alt = 'Awers ' + title(p);
+    img.src = '/images/' + p.awers_id + '_mini.jpg';
+    button.append(img);
+    button.onclick = () => {
+        $('fullPhoto').alt = img.alt;
+        $('fullPhoto').src = '/images/' + p.awers_id + '.jpg';
+        viewer.showModal();
+    };
+    return button;
+}
+
 function photo(p, point) {
     const box = element('div', null, 'photo');
     const card = element('a', 'Zobacz wydanie', 'card-link');
     card.href = '/view/' + p.wydanie_id;
-    if (p.awers_id) {
-        const imageLink = element('a');
-        imageLink.href = card.href;
-        imageLink.style.display = 'block';
-        const img = element('img');
-        img.alt = 'Awers ' + title(p);
-        img.src = '/images/' + p.awers_id + (patternId || queue ? '.jpg' : '_mini.jpg');
-        imageLink.append(img);
-        box.append(imageLink);
-    }
+    if (p.awers_id) box.append(thumbnail(p));
     const years = [...new Set([p.rok_od, p.rok_do])].filter(Boolean).join('–');
     box.append(element('strong', title(p)),
         element('small', [p.autor_nazwa, p.wydawca_nazwa, years].filter(Boolean).join(' · ')));
@@ -85,7 +98,7 @@ function icon(text, style = '') {
 }
 
 const radians = Math.PI / 180;
-function drawSector(point, selected = false) {
+function sectorPath(point) {
     const center = [point.lat, point.lon];
     if (point.azymut == null) return [center];
     const phi = point.lat * radians;
@@ -100,9 +113,13 @@ function drawSector(point, selected = false) {
             Math.cos(arc) - Math.sin(phi) * Math.sin(end));
         path.push([end / radians, point.lon + delta / radians]);
     }
-    L.polygon(path, {color: selected ? '#a44309' : '#006659', weight: 2, interactive: false,
-        fillColor: selected ? '#ff9e22' : '#12a68d', fillOpacity: 0.25}).addTo(sectors);
     return path;
+}
+
+function drawSector(path, selected = false) {
+    if (path.length === 1) return null;
+    return L.polygon(path, {color: selected ? '#a44309' : '#006659', weight: 2, interactive: false,
+        fillColor: selected ? '#ff9e22' : '#12a68d', fillOpacity: 0.25}).addTo(sectors);
 }
 
 function focusOn(path) {
@@ -128,18 +145,12 @@ function centerOnTown(center) {
 }
 
 function resultButton(p, label, description, onClick) {
-    const row = element('button', null, 'result');
-    if (!patternId && p.awers_id) {
-        const img = element('img');
-        img.alt = '';
-        img.loading = 'lazy';
-        img.src = '/images/' + p.awers_id + '_mini.jpg';
-        row.append(img);
-    }
-    const text = element('span', label);
-    if (description) text.append(element('small', description));
-    row.append(text);
-    row.onclick = onClick;
+    const row = element('div', null, 'result');
+    if (!patternId && p.awers_id) row.append(thumbnail(p));
+    const select = element('button', label, 'select-result');
+    if (description) select.append(element('small', description));
+    select.onclick = onClick;
+    row.append(select);
     return row;
 }
 
@@ -202,7 +213,8 @@ function showResults(patterns) {
     for (const p of patterns) {
         for (const [i, point] of p.locations.entries()) {
             count++;
-            const path = drawSector(point);
+            const path = sectorPath(point);
+            drawSector(path);
             for (const coord of path) points.push(coord);
             const label = patternId ? i + 1 : count;
             const pin = L.marker(path[0], {icon: icon(label), title: title(p)}).addTo(pins);
@@ -283,6 +295,11 @@ async function load(next = null) {
             $('edit').textContent = pattern.locations.length ? 'Edytuj lokalizacje' : 'Dodaj lokalizację';
         }
         showResults(data.patterns);
+        if (patternId && query.get('dodaj') === '1') {
+            query.delete('dodaj');
+            history.replaceState(null, '', location.pathname + '?' + query);
+            if (data.can_edit && !pattern.locations.length) editing(true);
+        }
     } catch (error) {
         if (current === controller) notify(error.message, true);
     }
@@ -339,30 +356,58 @@ function place(latlng) {
         Object.assign(draft[active], pointAt(latlng));
         choose(active);
     } else if (mode === 'aim') {
-        const p = draft[active];
-        const from = L.latLng(p.lat, p.lon);
-        const length = from.distanceTo(latlng);
-        if (length < 1 || length > 50000) {
+        if (!setDirection(draft[active], latlng)) {
             notify('Wskaż cel w odległości od 1 m do 50 km.', true);
             return;
         }
-        const phi = from.lat * radians, end = latlng.lat * radians;
-        const delta = (latlng.lng - from.lng) * radians;
-        const bearing = Math.atan2(Math.sin(delta) * Math.cos(end),
-            Math.cos(phi) * Math.sin(end) - Math.sin(phi) * Math.cos(end) * Math.cos(delta));
-        p.azymut = +((bearing / radians + 360) % 360).toFixed(2) % 360;
-        p.zasieg = Math.min(50000, Math.ceil(length + 0.1));
         choose(active);
     }
     placing(null);
 }
 map.on('click', event => place(event.latlng));
 
+function setDirection(point, latlng) {
+    const from = L.latLng(point.lat, point.lon);
+    const length = from.distanceTo(latlng);
+    if (length < 1 || length > 50000) return false;
+    const phi = from.lat * radians, end = latlng.lat * radians;
+    const delta = (latlng.lng - from.lng) * radians;
+    const bearing = Math.atan2(Math.sin(delta) * Math.cos(end),
+        Math.cos(phi) * Math.sin(end) - Math.sin(phi) * Math.cos(end) * Math.cos(delta));
+    point.azymut = +((bearing / radians + 360) % 360).toFixed(2) % 360;
+    point.zasieg = Math.min(50000, Math.ceil(length + 0.1));
+    return true;
+}
+
+function directionHandle(point, path, polygon) {
+    // Pierwszy wierzchołek to aparat, środkowy punkt łuku leży na osi ujęcia.
+    const tip = path[path.length / 2];
+    const handle = L.marker(tip, {
+        icon: L.divIcon({className: 'direction-handle', iconSize: [22, 22]}),
+        title: 'Przeciągnij, aby zmienić kierunek i zasięg',
+        draggable: true, autoPan: true, zIndexOffset: 1000
+    }).addTo(pins);
+    handle.on('drag', () => {
+        if (!editor.checkValidity() || !setDirection(point, handle.getLatLng())) return;
+        polygon.setLatLngs(sectorPath(point));
+        editor.elements.azymut.value = point.azymut;
+        editor.elements.zasieg.value = point.zasieg;
+    });
+    handle.on('dragend', () => {
+        const updated = sectorPath(point);
+        handle.setLatLng(updated[updated.length / 2]);
+        editor.reportValidity();
+    });
+}
+
 function redrawDraft() {
     sectors.clearLayers();
     pins.clearLayers();
+    $('directionHelp').hidden = draft[active]?.azymut == null;
     draft.forEach((point, index) => {
-        drawSector(point, index === active);
+        const path = sectorPath(point);
+        const polygon = drawSector(path, index === active);
+        if (polygon && index === active) directionHandle(point, path, polygon);
         const pin = L.marker([point.lat, point.lon], {
             draggable: !placement, icon: icon(index + 1, index === active ? 'active' : '')
         }).addTo(pins);
@@ -524,7 +569,7 @@ $('filters').onreset = () => {
     setTimeout(load, 0);
 };
 document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') placing(null);
+    if (event.key === 'Escape' && !viewer.open) placing(null);
 });
 window.addEventListener('beforeunload', event => {
     if (draft && JSON.stringify(draft) !== JSON.stringify(pattern.locations)) {

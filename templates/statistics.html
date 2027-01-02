@@ -19,9 +19,11 @@
     <h1>Statystyka</h1>
     <dl>
         <div><dt>Wzory</dt><dd>{{ counts.patterns }}</dd></div>
+        <div><dt>Zdjęcia z lokalizacją</dt><dd>{{ located }}</dd></div>
         <div><dt>Wydania</dt><dd>{{ counts.editions }}</dd></div>
         <div><dt>Serie</dt><dd>{{ counts.publishers }}</dd></div>
     </dl>
+    <p>Każdy wzór z lokalizacją liczymy raz, bez względu na liczbę wydań i zaznaczonych miejsc.</p>
     <h2>W tym z innych źródeł</h2>
     <dl>
         <div><dt>Wzory</dt><dd>{{ counts.external_patterns }}</dd></div>
