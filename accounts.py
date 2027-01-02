@@ -44,3 +44,18 @@ def can_edit_pattern(db, user, card):
     return db.execute(UNEDITABLE_EDITION.format(pattern=':pattern'), {
         'pattern': card['wzor_id'], 'owner': user['user_id'],
     }).fetchone() is None
+
+
+def editable_pattern_ids(db, user, pattern_ids):
+    """Sprawdź całą stronę wyników, także wydania niewidoczne po filtrowaniu."""
+    if user.get('is_admin'):
+        return set(pattern_ids)
+    if not user.get('managed_sources'):
+        return set()
+    ids = {f'id{i}': key for i, key in enumerate(pattern_ids)}
+    rows = db.execute(f"""
+        SELECT w.wzor_id FROM wzory w
+        WHERE w.wzor_id IN ({','.join(':' + key for key in ids)})
+        AND NOT EXISTS ({UNEDITABLE_EDITION.format(pattern='w.wzor_id')})
+    """, dict(ids, owner=user['user_id']))
+    return {row[0] for row in rows}

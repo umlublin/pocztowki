@@ -32,7 +32,7 @@
     </section>
     <aside>
         <form id="filters" hidden>
-            <p id="queueHint" hidden>Wybierz wzór bez lokalizacji, a następnie kliknij miejsce wykonania zdjęcia.</p>
+            <p id="queueHint" hidden>Kliknij nazwę wzoru, by zaznaczyć miejsce na mapie. Kliknij miniaturę, by powiększyć zdjęcie.</p>
             <label>Szukaj wzoru<input name="q" type="search" placeholder="Budynek, opis, numer wzoru…"></label>
             <label>Miejscowość<select name="miasto_id"><option value="">Wszystkie miejscowości</option></select></label>
             <label>Fotograf<select name="autor_id"><option value="">Wszyscy fotografowie</option></select></label>
@@ -79,6 +79,7 @@
                     <label>Długość<input name="lon" type="number" min="-180" max="180" step="any" required></label>
                 </div>
                 <div class="buttons"><button type="button" id="move">Przenieś punkt</button><button type="button" id="aim">Wskaż kierunek</button></div>
+                <p id="directionHelp" hidden>Przeciągnij uchwyt na łuku, aby obrócić stożek lub zmienić jego zasięg.</p>
                 <label>Azymut (° od północy)<input name="azymut" type="number" step="any" min="0" max="360" placeholder="Puste pole ukrywa stożek"></label>
                 <div class="pair">
                     <label>Kąt widzenia (°)<input name="kat" type="number" min="1" max="180" step="any" required></label>
@@ -106,5 +107,9 @@
         <div id="results"></div>
     </aside>
 </main>
+<dialog id="photoViewer" aria-label="Powiększenie zdjęcia">
+    <img id="fullPhoto" alt="">
+    <button type="button" aria-label="Zamknij podgląd" autofocus>×</button>
+</dialog>
 </body>
 </html>

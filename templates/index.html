@@ -124,6 +124,10 @@
         {% if patterns %}
         .number-column { width: 90px; }
         #resultsBody td:first-child { white-space: nowrap; }
+        .pattern-location { margin-top:4px; font-size:.85rem; color:#526575 }
+        .pattern-location a { color:#12695f; vertical-align:middle }
+        .pattern-location .location-link { padding:3px 5px; border-radius:5px }
+        .pattern-location .location-link:hover { background:#e2f2ef }
         .description-column { width: 23%; min-width: 180px; }
         .editions {
             contain: inline-size;
@@ -436,9 +440,23 @@
         author.textContent = `fot: ${p.autor_nazwa || 'nieznany'}`;
         {% if patterns %}
         number.textContent = p.wydawca_wzor_numer;
-        const mapLink = document.createElement('a');
-        setLocationLink(mapLink, p);
-        details.append(mapLink);
+        const locationRow = document.createElement('div');
+        locationRow.className = 'pattern-location';
+        locationRow.append('Lokalizacja: ');
+        if (!p.liczba_lokalizacji && !p.can_edit_pattern) {
+            locationRow.append('brak');
+        } else {
+            const link = document.createElement('a');
+            if (p.liczba_lokalizacji) {
+                setLocationLink(link, p);
+                link.querySelector('.location-title').remove();
+            } else {
+                link.href = `/mapa?wzor_id=${p.wzor_id}&dodaj=1`;
+                link.textContent = 'dodaj';
+            }
+            locationRow.append(link);
+        }
+        details.append(locationRow);
         renderEditions(edition, p);
         {% else %}
         number.textContent = p.wydanie_numer || 'Brak numeru';

@@ -18,7 +18,7 @@ from waitress import serve
 from dotenv import find_dotenv, load_dotenv
 from markdown_it import MarkdownIt
 import map_data
-from accounts import account_access, can_edit, can_edit_pattern, register_user
+from accounts import account_access, can_edit, can_edit_pattern, editable_pattern_ids, register_user
 from identity import identity_provider, profile_data, profile_fields
 from parsers import pair_scans
 from migrate_sources import ensure_sources
@@ -494,8 +494,12 @@ def api_search():
     sql += " LIMIT 10 OFFSET ?"
     rows = dict_list_from_rows(cursor.execute(sql, [*params, offset]))
     if patterns and rows:
+        user = get_user_data()
         map_data.add_location_counts(conn, rows)
-        add_editions(conn, rows, check_duplicates=bool(get_user_data()))
+        editable = editable_pattern_ids(conn, user, [row['wzor_id'] for row in rows])
+        for row in rows:
+            row['can_edit_pattern'] = row['wzor_id'] in editable
+        add_editions(conn, rows, check_duplicates=bool(user))
     return jsonify(rows)
 
 
@@ -1213,14 +1217,16 @@ def completeness():
 
 @app.route('/statystyka')
 def statistics():
-    counts = get_db().execute("""
+    db = get_db()
+    counts = db.execute("""
         SELECT (SELECT COUNT(*) FROM wzory) AS patterns,
                (SELECT COUNT(*) FROM wydanie) AS editions,
                (SELECT COUNT(*) FROM wydawcy) AS publishers,
                (SELECT COUNT(DISTINCT wzor_id) FROM wydanie WHERE zrodlo_id != 1) AS external_patterns,
                (SELECT COUNT(*) FROM wydanie WHERE zrodlo_id != 1) AS external_editions
     """).fetchone()
-    return render_template('statistics.html', counts=counts, user=get_user_data())
+    return render_template('statistics.html', counts=counts, located=map_data.located_pattern_count(db),
+                           user=get_user_data())
 
 
 def author_signature_column(conn):

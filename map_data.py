@@ -18,6 +18,16 @@ class SpatialiteUnavailable(Exception):
     pass
 
 
+def has_map(db):
+    return db.execute("SELECT 1 FROM sqlite_schema WHERE name='wzor_geometria'").fetchone() is not None
+
+
+def located_pattern_count(db):
+    if not has_map(db):
+        return 0
+    return db.execute('SELECT COUNT(DISTINCT wzor_id) FROM wzor_geometria').fetchone()[0]
+
+
 def open_map(db):
     try:
         db.enable_load_extension(True)
@@ -28,10 +38,10 @@ def open_map(db):
     except (AttributeError, sqlite3.Error) as exc:
         raise SpatialiteUnavailable from exc
     db.create_function('casefold', 1, lambda s: str(s or '').casefold())
-    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='wzor_geometria'").fetchone():
+    if not has_map(db):
         with db:
             db.execute('BEGIN IMMEDIATE')
-            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='wzor_geometria'").fetchone():
+            if not has_map(db):
                 create_map_schema(db)
 
 
@@ -123,7 +133,7 @@ def replace_locations(db, pattern_id, locations):
 def add_location_counts(db, patterns):
     """Listy katalogu działają również przed inicjalizacją mapy i bez modułu SpatiaLite."""
     counts = {}
-    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='wzor_geometria'").fetchone():
+    if has_map(db):
         ids = [row['wzor_id'] for row in patterns]
         counts = dict(db.execute(f"""
             SELECT wzor_id, COUNT(*) FROM wzor_geometria
