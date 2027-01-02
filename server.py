@@ -494,6 +494,7 @@ def api_search():
     sql += " LIMIT 10 OFFSET ?"
     rows = dict_list_from_rows(cursor.execute(sql, [*params, offset]))
     if patterns and rows:
+        map_data.add_location_counts(conn, rows)
         add_editions(conn, rows, check_duplicates=bool(get_user_data()))
     return jsonify(rows)
 
@@ -648,6 +649,7 @@ def api_card_detail(wydanie_id):
         return jsonify({'error': 'Pocztówka nie istnieje'}), 404
 
     card = dict_from_row(row)
+    map_data.add_location_counts(conn, [card])
     user = get_user_data()
     card['can_edit'] = can_edit(user, card)
     card['can_edit_pattern'] = can_edit_pattern(conn, user, card)
@@ -1698,7 +1700,10 @@ def import_cards():
 
 @app.route('/mapa')
 def pattern_map():
-    return render_template('map.html', user=get_user_data())
+    user = get_user_data()
+    if request.args.get('tryb') == 'oznaczanie' and not user.get('can_import'):
+        abort(403)
+    return render_template('map.html', user=user)
 
 
 @app.errorhandler(map_data.SpatialiteUnavailable)
@@ -1717,12 +1722,20 @@ def editable_pattern(db, user, pattern_id):
 
 @app.get('/api/mapa')
 def map_patterns():
+    queue = request.args.get('bez_lokalizacji') == '1'
+    queue_user = get_user_data() if queue else None
+    if queue and not queue_user.get('can_import'):
+        abort(403)
     db = get_db()
     map_data.open_map(db)
     try:
         pattern_id = read_integer(request.args, 'wzor_id', 1, None) if 'wzor_id' in request.args else None
+        if queue and pattern_id is not None:
+            raise ValueError('Wybierz listę braków lub pojedynczy wzór.')
+        offset = read_integer(request.args, 'offset', 0, 0) if queue and 'offset' in request.args else 0
         editable = pattern_id is not None and editable_pattern(db, get_user_data(), pattern_id)
-        rows = map_data.map_rows(db, pattern_id, None if pattern_id else request.args)
+        rows = map_data.map_rows(db, pattern_id, None if pattern_id else request.args,
+                                 queue_user=queue_user, offset=offset)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     patterns = {}
@@ -1736,7 +1749,12 @@ def map_patterns():
         if row['id'] is not None:
             patterns[key]['locations'].append({field: row[field] for field in (
                 'id', 'lat', 'lon', 'opis', 'azymut', 'kat', 'zasieg')})
-    return jsonify(patterns=list(patterns.values()), can_edit=editable), 200, {'Cache-Control': 'no-store'}
+    result = dict(patterns=list(patterns.values()), can_edit=editable)
+    if queue:
+        result.update(total=rows[0]['total'] if rows else 0, limit=map_data.QUEUE_LIMIT)
+    if pattern_id and rows and rows[0]['id'] is None:
+        result['center'] = map_data.initial_center(db, rows[0]['miasto_id'])
+    return jsonify(result), 200, {'Cache-Control': 'no-store'}
 
 
 @app.put('/api/wzory/<int:pattern_id>/lokalizacje')

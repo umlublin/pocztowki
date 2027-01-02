@@ -58,6 +58,90 @@ class PatternMapTest(MapTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         return response.get_json()['patterns']
 
+    def test_counts_are_shared_by_editions_without_requiring_map_initialization(self):
+        def counts():
+            row, = self.client.get('/api/search?group=wzor&wzor_id=1').get_json()
+            return [row['liczba_lokalizacji']] + [
+                self.client.get(f'/api/card/{i}').get_json()['liczba_lokalizacji'] for i in [1, 10, 11]
+            ]
+
+        self.assertEqual(counts(), [0, 0, 0, 0])
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='wzor_geometria'").fetchone())
+        self.login()
+        self.assertEqual(self.save([self.east, self.other]).status_code, 200)
+        self.assertEqual(counts(), [2, 2, 2, 0])
+        ids = [row['id'] for row in self.patterns()[0]['locations']]
+        self.assertEqual(self.save([self.other], ids).status_code, 200)
+        self.assertEqual(counts(), [1, 1, 1, 0])
+
+    def test_initial_center_uses_assigned_then_default_town_without_adding_pins(self):
+        def view():
+            return self.client.get('/api/mapa?wzor_id=2').get_json()
+
+        self.assertEqual(view()['center']['name'], 'Kraków')
+        self.assertAlmostEqual(view()['center']['coords'][0], 50.06, places=2)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE wzory SET miasto_id = NULL WHERE wzor_id = 2')
+        self.assertEqual(view()['center']['name'], 'Lublin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE miasta SET "default" = (miasto_id = 2)')
+        self.assertEqual(view()['center']['name'], 'Kraków')
+        self.assertEqual(view()['patterns'][0]['locations'], [])
+        self.assertEqual(self.patterns(), [])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE miasta SET "default" = 0')
+        self.assertIsNone(view()['center'])
+
+    def test_town_outside_gazetteer_uses_existing_points_in_same_town(self):
+        self.login()
+        self.save([self.east])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE miasta SET miasto_nazwa = 'Mała osada testowa' WHERE miasto_id = 1")
+            db.execute('UPDATE wzory SET miasto_id = 1 WHERE wzor_id = 2')
+        self.assertNotIn('center', self.client.get('/api/mapa?wzor_id=1').get_json())
+        data = self.client.get('/api/mapa?wzor_id=2').get_json()
+        self.assertEqual(data['center']['coords'], [51, 22])
+        self.assertEqual(data['patterns'][0]['locations'], [])
+
+    def test_queue_is_private_filtered_and_updated_after_save(self):
+        for url in ('/mapa?tryb=oznaczanie', '/api/mapa?bez_lokalizacji=1'):
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.login('regular')
+        self.assertEqual(self.client.get('/api/mapa?bez_lokalizacji=1').status_code, 403)
+        self.login()
+        self.assertIn('Do oznaczenia', self.client.get('/mapa').get_data(as_text=True))
+        self.assertEqual(len(self.patterns(bez_lokalizacji=1)), 2)
+        selected, = self.patterns(bez_lokalizacji=1, miasto_id=1, od=1965, autor_id=1)
+        self.assertEqual(selected['wzor_id'], 1)
+        self.assertEqual(selected['awers_id'], 1)
+        self.assertEqual(self.save([self.east]).status_code, 200)
+        self.assertEqual(self.patterns(bez_lokalizacji=1, miasto_id=1), [])
+        self.assertEqual(self.patterns(bez_lokalizacji=1)[0]['wzor_id'], 2)
+        self.assertEqual(self.patterns(miasto_id=1)[0]['wzor_id'], 1)
+        self.assertEqual(self.patterns(miasto_id=2), [])
+
+    def test_queue_pagination(self):
+        self.login()
+        with patch.object(map_data, 'QUEUE_LIMIT', 1):
+            first = self.client.get('/api/mapa?bez_lokalizacji=1').get_json()
+            second = self.client.get('/api/mapa?bez_lokalizacji=1&offset=1').get_json()
+            self.assertEqual(first['total'], 2)
+            self.assertEqual(first['limit'], 1)
+            self.assertEqual([page['patterns'][0]['wzor_id'] for page in [first, second]], [2, 1])
+            self.assertEqual(self.client.get('/api/mapa?bez_lokalizacji=1&offset=-1').status_code, 400)
+
+    def test_queue_only_shows_patterns_fully_managed_by_source_owner(self):
+        owner = self.login('owner')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE zrodla SET administrator_id = ? WHERE zrodlo_id = 1', (owner,))
+            db.execute('UPDATE wydanie SET added_by = ? WHERE wydanie_id != 10', (owner,))
+        self.assertEqual([p['wzor_id'] for p in self.patterns(bez_lokalizacji=1)], [2])
+        self.assertEqual(self.patterns(bez_lokalizacji=1, miasto_id=1), [])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE zrodla SET administrator_id = NULL')
+        self.assertEqual(self.client.get('/api/mapa?bez_lokalizacji=1').status_code, 403)
+
     def test_multiple_locations_per_pattern_and_indexes(self):
         self.assertEqual(self.patterns(), [])
         self.assertEqual(self.patterns(wzor_id=1)[0]['locations'], [])

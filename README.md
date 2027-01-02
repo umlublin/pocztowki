@@ -146,11 +146,17 @@ Administrator może wybrać „Usuń duplikat”. Po potwierdzeniu serwer ponown
 
 ### Mapa wzorów
 
-Wybierz **Wzory → Mapa wzoru → Dodaj lokalizację**. Do mapy wzoru można też przejść z widoku pocztówki. Zmiany dotyczą wszystkich wydań wzoru. Zapisywać może główny administrator lub administrator źródła z prawem do edycji każdego wydania tego wzoru.
+Wybierz **Wzory → Lokalizacja na mapie → Dodaj lokalizację**. Na liście wzorów i w widoku pocztówki pinezka oznacza zapisane ujęcie. Przy kilku ujęciach obok pinezki widać ich liczbę. Wzory bez punktów mają opis „Brak lokalizacji”. Do mapy wzoru można też przejść z widoku pocztówki. Zmiany dotyczą wszystkich wydań wzoru. Zapisywać może główny administrator lub administrator źródła z prawem do edycji każdego wydania tego wzoru.
 
 1. Kliknij miejsce wykonania zdjęcia. Położenie możesz poprawić, przeciągając znacznik lub wpisując współrzędne.
 2. Opcjonalnie wybierz **Wskaż kierunek** i kliknij fotografowany obiekt. Aplikacja wyznaczy azymut od północy zgodnie z ruchem wskazówek zegara i odległość. Dopasuj kąt widzenia (1–180°) i zasięg (1–50 000 m). Aby pozostawić sam punkt, wyczyść azymut.
 3. Dla kolejnego ujęcia wybierz **Dodaj miejsce wykonania zdjęcia**. Każde może mieć osobny opis. Numerowane przyciski przełączają ujęcia. Na końcu kliknij **Zapisz lokalizacje**.
+
+W trybie **Mapa → Do oznaczenia** administrator widzi tylko wzory bez lokalizacji, które ma prawo edytować. Można ograniczyć listę np. do miejscowości i serii, wybrać dowolną miniaturę lub zacząć od pierwszego wzoru. Po kliknięciu miejsca na mapie użyj **Zapisz i przejdź dalej**. Wzór znika z kolejki, a następny otwiera się z zachowaniem filtrów. **Pomiń** pozostawia wzór na liście.
+
+Gdy wzór nie ma punktów, mapa otwiera się na przypisanej miejscowości, a w razie jej braku na miejscowości domyślnej. Wyśrodkowanie mapy nie zapisuje lokalizacji. Dla miejscowości spoza wykazu aplikacja wykorzystuje średnie współrzędne ujęć innych wzorów z tej samej miejscowości. Jeśli to niemożliwe, próbuje miejscowości domyślnej, a w ostateczności pokazuje całą Polskę.
+
+Wykaz `data/geonames-pl.tsv` zawiera orientacyjne środki polskich miejscowości z [GeoNames](https://www.geonames.org/) na licencji [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Z danych `cities500` pakietu `geonamescache` 3.0.2 wybrano nazwy i współrzędne dla Polski. Przy identycznej nazwie przyjęto miejscowość o największej liczbie ludności. Odczyt jest lokalny i nie zmienia słownika miejscowości.
 
 Publiczna **Mapa** (`/mapa`) pokazuje wzory z lokalizacjami. Wybierz znacznik lub wynik na liście, by otworzyć podgląd i przejść do wydania. Filtry obejmują opis, numer wzoru, nazwę miejscowości, fotografa, serię i zakres lat. Wystarczy jedno wydanie z podanego okresu. Rok wydania może się różnić od roku zrobienia zdjęcia.
 

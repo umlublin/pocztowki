@@ -14,7 +14,15 @@
 <main>
     <header>
         <h1>Mapa wzorów</h1>
-        <a id="all" href="/mapa" hidden>Wszystkie wzory na mapie</a>
+        {% if not user.can_import and request.args.get('wzor_id') %}
+        <a href="/mapa">Wszystkie wzory na mapie</a>
+        {% endif %}
+        {% if user.can_import %}
+        <nav class="modes" aria-label="Tryb mapy">
+            <a href="/mapa" {% if request.args.get('tryb') != 'oznaczanie' %}aria-current="page"{% endif %}>Na mapie</a>
+            <a href="/mapa?tryb=oznaczanie" {% if request.args.get('tryb') == 'oznaczanie' %}aria-current="page"{% endif %}>Do oznaczenia</a>
+        </nav>
+        {% endif %}
         <span id="counts"></span>
     </header>
     <section class="canvas" aria-label="Mapa miejsc wykonania zdjęć">
@@ -24,7 +32,9 @@
     </section>
     <aside>
         <form id="filters" hidden>
-            <label>Szukaj na mapie<input name="q" type="search" placeholder="Budynek, opis, numer wzoru…"></label>
+            <p id="queueHint" hidden>Wybierz wzór bez lokalizacji, a następnie kliknij miejsce wykonania zdjęcia.</p>
+            <label>Szukaj wzoru<input name="q" type="search" placeholder="Budynek, opis, numer wzoru…"></label>
+            <label>Miejscowość<select name="miasto_id"><option value="">Wszystkie miejscowości</option></select></label>
             <label>Fotograf<select name="autor_id"><option value="">Wszyscy fotografowie</option></select></label>
             <label>Seria / wydawca<select name="wydawca_id"><option value="">Wszystkie serie</option></select></label>
             <div class="pair">
@@ -32,19 +42,30 @@
                 <label>Do<input type="number" min="1000" max="9999" name="do" placeholder="np. 1939"></label>
             </div>
             <div class="buttons"><button class="primary">Zastosuj</button><button type="reset">Wyczyść</button></div>
-            <label>Szukaj względem wskazanego punktu
-                <select id="radius">
-                    <option value="">Punkt w polu widzenia</option>
-                    <option value="50">Zdjęcia wykonane do 50 m od punktu</option>
-                    <option value="200">Zdjęcia wykonane do 200 m od punktu</option>
-                    <option value="1000">Zdjęcia wykonane do 1 km od punktu</option>
-                </select>
-            </label>
-            <button type="button" class="wide" id="target">Wskaż punkt na mapie</button>
-            <p id="targetNote" hidden>Wyniki są przybliżone. Stożki nie uwzględniają przeszkód terenowych.</p>
+            <button type="button" class="primary wide" id="start" hidden>Oznacz pierwszy wzór →</button>
+            <div id="spatialFilters">
+                <label>Szukaj względem wskazanego punktu
+                    <select id="radius">
+                        <option value="">Punkt w polu widzenia</option>
+                        <option value="50">Zdjęcia wykonane do 50 m od punktu</option>
+                        <option value="200">Zdjęcia wykonane do 200 m od punktu</option>
+                        <option value="1000">Zdjęcia wykonane do 1 km od punktu</option>
+                    </select>
+                </label>
+                <button type="button" class="wide" id="target">Wskaż punkt na mapie</button>
+                <p id="targetNote" hidden>Wyniki są przybliżone. Stożki nie uwzględniają przeszkód terenowych.</p>
+            </div>
         </form>
+        <div id="queueNav" hidden>
+            <div class="buttons">
+                <button id="backQueue">Wróć do listy</button>
+                <button id="skip">Pomiń →</button>
+            </div>
+            <button id="saveNext" class="primary wide" disabled>Zapisz i przejdź dalej →</button>
+        </div>
         <section id="selected" hidden>
             <div id="reference"></div>
+            <p id="centerNote" hidden></p>
             <button class="primary wide" id="edit" hidden>Edytuj lokalizacje</button>
         </section>
         <section id="editor" hidden>
@@ -78,6 +99,10 @@
             </div>
         </details>
         <p id="notice" role="status"></p>
+        <div id="pager" class="buttons" hidden>
+            <button id="previousPage">← Poprzednie</button>
+            <button id="nextPage">Następne →</button>
+        </div>
         <div id="results"></div>
     </aside>
 </main>
