@@ -377,6 +377,40 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(sibling['wzor_opis'], 'Fragment parku')
         self.assertEqual(sibling['awers_id'], 14)
 
+    def test_import_town_aliases_and_filename_separators(self):
+        self.login('demo-admin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("""
+                INSERT INTO miasta (miasto_id, miasto_nazwa, aliases)
+                VALUES (3, 'Kazimierz Dolny', 'Kazimierz,  Kazimierz nad Wisłą , , Kazimierz NAD WISŁĄ,')
+            """)
+        names = ['Kazimierz', 'Kazimierz nad Wisłą', 'KAZIMIERZ_NAD_WISŁĄ', 'Kazimierz-nad-Wisłą',
+                 'Kazimierz_nad-Wisłą', 'Kazimierz_Dolny', 'Kazimierz-Dolny']
+        files = []
+        for i, town in enumerate(names):
+            files.extend([f'st{2*i+1} Rynek.jpg', f'st{2*i+2} 1-{70+i} +{town} %1960.jpg'])
+        response = self.post_scans(*files)
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(len(response.json['wydania']), len(names))
+        for edition_id in response.json['wydania']:
+            card = self.client.get(f'/api/card/{edition_id}').json
+            self.assertEqual((card['miasto_id'], card['miasto_nazwa']), (3, 'Kazimierz Dolny'))
+
+    def test_import_ambiguous_town_does_not_choose_arbitrary_id(self):
+        self.login('demo-admin')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE miasta SET aliases = 'Stare Miasto, Kraków' WHERE miasto_id = 1")
+            db.execute("UPDATE miasta SET aliases = 'Stare Miasto' WHERE miasto_id = 2")
+        invalid = self.post_scans('p1 A.jpg', 'p2 1-71 +Kraków.jpg', 'p3 B.jpg', 'p4 1-72 +Stare_Miasto.jpg')
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn('kilku miejscowości', invalid.json['error'])
+        self.assertEqual(self.client.get('/api/search?wzor_numer=71').json, [])
+        self.assertEqual(self.post_scans('p1 A.jpg', 'p2 1-71 +Stare.jpg').status_code, 400)
+        response = self.post_scans('p1 A.jpg', 'p2 1-71 +KRAKÓW.jpg')
+        self.assertEqual(response.status_code, 201)
+        card = self.client.get('/api/card/' + str(response.json['wydania'][0])).json
+        self.assertEqual(card['miasto_id'], 2)
+
     def test_import_markdown_matches_either_scan_in_mixed_batch(self):
         self.login('demo-admin')
         with closing(sqlite3.connect(self.database)) as db, db:

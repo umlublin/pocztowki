@@ -4,21 +4,40 @@
     #cropDialog { border:0; border-radius:10px; text-align:center; color:#263849 }
     #cropDialog::backdrop { background:#091624cc }
     #cropDialog h2 { margin:0 }
+    #cropDialog p { max-width:42em; margin:12px auto }
+    #cropStatus { font-variant-numeric:tabular-nums }
     #cropStage { position:relative; width:fit-content; margin:auto; overflow:hidden;
                  cursor:crosshair; touch-action:none; user-select:none }
     #cropStage img { display:block; max-width:85vw; max-height:65vh }
-    #cropBox { position:absolute; pointer-events:none; box-shadow:0 0 0 100vmax #08152599;
+    #cropBox { position:absolute; cursor:move; box-shadow:0 0 0 100vmax #08152599;
                outline:2px solid #fff; outline-offset:-2px; background:transparent }
+    #cropBox [data-edge] { position:absolute; display:grid; place-items:center;
+        width:18px; height:18px; transform:translate(-50%, -50%) }
+    #cropBox [data-edge]::before { content:""; width:9px; height:9px; border:2px solid white;
+        border-radius:2px; background:#12695f; box-shadow:0 1px 3px #0009 }
+    #cropBox [data-edge="n"], #cropBox [data-edge="s"] { left:50%; width:100%; cursor:ns-resize }
+    #cropBox [data-edge="w"], #cropBox [data-edge="e"] { top:50%; height:100%; cursor:ew-resize }
+    #cropBox [data-edge^="n"] { top:0 }
+    #cropBox [data-edge^="s"] { top:100% }
+    #cropBox [data-edge$="w"] { left:0 }
+    #cropBox [data-edge$="e"] { left:100% }
+    #cropBox [data-edge="nw"], #cropBox [data-edge="se"] { cursor:nwse-resize }
+    #cropBox [data-edge="ne"], #cropBox [data-edge="sw"] { cursor:nesw-resize }
     #cropDialog button:disabled { opacity:.5; cursor:default }
 </style>
 <dialog id="cropDialog" aria-labelledby="cropTitle">
     <h2 id="cropTitle"></h2>
-    <p>Przeciągnij po skanie, aby zaznaczyć pocztówkę. Ponowne przeciągnięcie zmieni kadr.</p>
+    <p>Przeciągnij po skanie, aby zaznaczyć kadr. Przesuń go za środek lub zmień rozmiar, przeciągając bok albo narożnik.</p>
     <div id="cropStage">
         <img alt="Skan do przycięcia" draggable="false">
-        <div id="cropBox" hidden></div>
+        <div id="cropBox" hidden>
+            {% for edge in ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se'] %}
+            <span data-edge="{{ edge }}"></span>
+            {% endfor %}
+        </div>
     </div>
     <p id="cropStatus" role="status"></p>
+    <p>Zapis kadru jest niezależny od edycji opisu. Serwer zachowa kopię skanu.</p>
     <button class="btn-save" disabled>Przytnij i zapisz</button>
     <button class="btn-cancel">Anuluj</button>
 </dialog>
@@ -31,55 +50,98 @@ function openCrop(image, id, cardId) {
     const save = dialog.querySelector('.btn-save');
     const cancel = dialog.querySelector('.btn-cancel');
     const width = image.naturalWidth, height = image.naturalHeight;
-    let start, selection, saving = false;
+    let drag, selection, saving = false;
     document.getElementById('cropTitle').textContent = 'Kadrowanie — ' + image.alt;
     stage.querySelector('img').src = image.src;
-    box.hidden = save.disabled = true;
+    stage.style.cursor = '';
+    render(null);
     cancel.disabled = false;
-    status.textContent = 'Zapis kadru jest niezależny od edycji opisu. Serwer zachowa kopię skanu.';
     dialog.showModal();
     cancel.onclick = () => dialog.close();
     dialog.oncancel = event => { if (saving) event.preventDefault(); };
 
     function point(event) {
         const rect = stage.getBoundingClientRect();
-        const clamp = value => Math.max(0, Math.min(1, value));
+        const clamp = value => drag && drag.edge !== 'new' ? value : Math.max(0, Math.min(1, value));
         return {
             x: Math.round(width * clamp((event.clientX - rect.left) / rect.width)),
             y: Math.round(height * clamp((event.clientY - rect.top) / rect.height))
         };
     }
-    function draw(event) {
-        if (!start || !stage.hasPointerCapture(event.pointerId)) return;
-        const {x, y} = point(event);
-        const left = Math.min(start.x, x), top = Math.min(start.y, y);
-        const w = Math.abs(start.x - x), h = Math.abs(start.y - y);
-        selection = {width, height, left, top, right:left + w, bottom:top + h};
+    function render(rect) {
+        selection = rect;
+        box.hidden = !rect;
+        save.disabled = true;
+        if (!rect) {
+            status.textContent = 'Skan ' + width + ' × ' + height + ' px';
+            return;
+        }
+        const {left, top, right, bottom} = rect;
+        const w = right - left, h = bottom - top;
         Object.assign(box.style, {
             left: left / width * 100 + '%', top: top / height * 100 + '%',
             width: w / width * 100 + '%', height: h / height * 100 + '%'
         });
-        box.hidden = !w || !h;
-        save.disabled = box.hidden || (w === width && h === height);
-        status.textContent = w + ' × ' + h + ' px · Serwer zachowa kopię skanu.';
+        save.disabled = Boolean(drag) || (w === width && h === height);
+        status.textContent = 'Kadr ' + w + ' × ' + h + ' px';
+    }
+    function draw(event) {
+        if (!drag || drag.id !== event.pointerId) return;
+        const {x, y} = point(event);
+        const {start, original, edge} = drag;
+        if (edge === 'new') {
+            if (start.x === x || start.y === y) return render(original);
+            return render({left: Math.min(start.x, x), top: Math.min(start.y, y),
+                           right: Math.max(start.x, x), bottom: Math.max(start.y, y)});
+        }
+
+        // Obliczaj przesunięcie względem początku gestu w pikselach oryginalnego skanu.
+        const dx = x - start.x, dy = y - start.y;
+        let {left, top, right, bottom} = original;
+        if (edge === 'move') {
+            const shiftX = Math.max(-left, Math.min(dx, width - right));
+            const shiftY = Math.max(-top, Math.min(dy, height - bottom));
+            left += shiftX;
+            right += shiftX;
+            top += shiftY;
+            bottom += shiftY;
+        } else {
+            if (edge.includes('w')) left = Math.max(0, Math.min(left + dx, right - 1));
+            if (edge.includes('e')) right = Math.min(width, Math.max(right + dx, left + 1));
+            if (edge.includes('n')) top = Math.max(0, Math.min(top + dy, bottom - 1));
+            if (edge.includes('s')) bottom = Math.min(height, Math.max(bottom + dy, top + 1));
+        }
+        render({left, top, right, bottom});
     }
     stage.onpointerdown = event => {
-        if (saving || !event.isPrimary || event.button !== 0) return;
+        if (saving || drag || !event.isPrimary || event.button !== 0) return;
+        const edge = event.target.dataset.edge || (event.target === box ? 'move' : 'new');
+        drag = {id: event.pointerId, start: point(event), original: selection, edge};
         stage.setPointerCapture(event.pointerId);
-        start = point(event);
-        draw(event);
+        stage.style.cursor = getComputedStyle(event.target).cursor;
+        save.disabled = true;
     };
     stage.onpointermove = draw;
     stage.onpointerup = event => {
-        if (event.isPrimary) { draw(event); start = null; }
+        if (drag?.id !== event.pointerId) return;
+        draw(event);
+        drag = null;
+        stage.style.cursor = '';
+        render(selection);
     };
-    stage.onpointercancel = () => { start = null; };
+    stage.onpointercancel = stage.onlostpointercapture = event => {
+        if (drag?.id !== event.pointerId) return;
+        const original = drag.original;
+        drag = null;
+        stage.style.cursor = '';
+        render(original);
+    };
     save.onclick = async () => {
         saving = save.disabled = cancel.disabled = true;
         status.textContent = 'Zapisywanie kopii i kadru…';
         try {
             const response = await fetch('/api/card/' + cardId + '/scan/' + id + '/crop', {
-                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(selection)
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({width, height, ...selection})
             });
             if (!response.ok) {
                 const data = await response.json().catch(() => ({}));
