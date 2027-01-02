@@ -366,37 +366,59 @@ function place(latlng) {
 }
 map.on('click', event => place(event.latlng));
 
-function setDirection(point, latlng) {
-    const from = L.latLng(point.lat, point.lon);
-    const length = from.distanceTo(latlng);
-    if (length < 1 || length > 50000) return false;
-    const phi = from.lat * radians, end = latlng.lat * radians;
-    const delta = (latlng.lng - from.lng) * radians;
+function bearingTo(point, latlng) {
+    const phi = point.lat * radians, end = latlng.lat * radians;
+    const delta = (latlng.lng - point.lon) * radians;
     const bearing = Math.atan2(Math.sin(delta) * Math.cos(end),
         Math.cos(phi) * Math.sin(end) - Math.sin(phi) * Math.cos(end) * Math.cos(delta));
-    point.azymut = +((bearing / radians + 360) % 360).toFixed(2) % 360;
+    return (bearing / radians + 360) % 360;
+}
+
+function setDirection(point, latlng) {
+    const length = L.latLng(point.lat, point.lon).distanceTo(latlng);
+    if (length < 1 || length > 50000) return false;
+    point.azymut = +bearingTo(point, latlng).toFixed(2) % 360;
     point.zasieg = Math.min(50000, Math.ceil(length + 0.1));
     return true;
 }
 
-function directionHandle(point, path, polygon) {
-    // Pierwszy wierzchołek to aparat, środkowy punkt łuku leży na osi ujęcia.
-    const tip = path[path.length / 2];
-    const handle = L.marker(tip, {
-        icon: L.divIcon({className: 'direction-handle', iconSize: [22, 22]}),
-        title: 'Przeciągnij, aby zmienić kierunek i zasięg',
-        draggable: true, autoPan: true, zIndexOffset: 1000
-    }).addTo(pins);
-    handle.on('drag', () => {
-        if (!editor.checkValidity() || !setDirection(point, handle.getLatLng())) return;
-        polygon.setLatLngs(sectorPath(point));
-        editor.elements.azymut.value = point.azymut;
-        editor.elements.zasieg.value = point.zasieg;
+function sectorHandles(point, path, polygon) {
+    // Pozycja 0 to aparat, a 1 i ostatnia to końce łuku.
+    const positions = arc => [arc[arc.length / 2], arc[1], arc[arc.length - 1]];
+    const handles = positions(path).map((position, index) => {
+        const angle = index !== 0;
+        const size = angle ? 16 : 22;
+        return L.marker(position, {
+            icon: L.divIcon({className: angle ? 'angle-handle' : 'direction-handle', iconSize: [size, size]}),
+            title: angle ? 'Przeciągnij, aby zmienić kąt widzenia' : 'Przeciągnij, aby zmienić kierunek i zasięg',
+            draggable: true, autoPan: true, zIndexOffset: angle ? 900 : 1000
+        }).addTo(pins);
     });
-    handle.on('dragend', () => {
-        const updated = sectorPath(point);
-        handle.setLatLng(updated[updated.length / 2]);
-        editor.reportValidity();
+    function update() {
+        const arc = sectorPath(point);
+        polygon.setLatLngs(arc);
+        positions(arc).forEach((position, i) => handles[i].setLatLng(position));
+    }
+    handles.forEach((handle, i) => {
+        handle.on('drag', () => {
+            if (!editor.checkValidity()) return;
+            const target = handle.getLatLng();
+            if (i === 0) {
+                if (!setDirection(point, target)) return;
+                editor.elements.azymut.value = point.azymut;
+                editor.elements.zasieg.value = point.zasieg;
+            } else {
+                // Najkrótsza różnica azymutów działa również przy przejściu przez północ.
+                const delta = (bearingTo(point, target) - point.azymut + 540) % 360 - 180;
+                point.kat = Math.max(1, Math.min(180, Math.round(2 * Math.abs(delta))));
+                editor.elements.kat.value = $('angleRange').value = point.kat;
+            }
+            update();
+        });
+        handle.on('dragend', () => {
+            update();
+            editor.reportValidity();
+        });
     });
 }
 
@@ -404,10 +426,11 @@ function redrawDraft() {
     sectors.clearLayers();
     pins.clearLayers();
     $('directionHelp').hidden = draft[active]?.azymut == null;
+    $('angleRange').value = draft[active]?.kat ?? 60;
     draft.forEach((point, index) => {
         const path = sectorPath(point);
         const polygon = drawSector(path, index === active);
-        if (polygon && index === active) directionHandle(point, path, polygon);
+        if (polygon && index === active) sectorHandles(point, path, polygon);
         const pin = L.marker([point.lat, point.lon], {
             draggable: !placement, icon: icon(index + 1, index === active ? 'active' : '')
         }).addTo(pins);
@@ -442,7 +465,7 @@ function choose(index) {
         $('tabs').append(button);
     });
     editor.hidden = !draft.length;
-    for (const input of editor.querySelectorAll('input')) {
+    for (const input of editor.querySelectorAll('input[name]')) {
         input.disabled = !draft.length;
         input.value = draft[active]?.[input.name] ?? '';
     }
@@ -491,9 +514,10 @@ editor.onchange = event => {
     }
 };
 editor.onsubmit = event => event.preventDefault();
-editor.oninput = () => {
+editor.oninput = event => {
+    if (event.target === $('angleRange')) editor.elements.kat.value = event.target.value;
     if (!editor.checkValidity()) return;
-    for (const input of editor.querySelectorAll('input')) {
+    for (const input of editor.querySelectorAll('input[name]')) {
         draft[active][input.name] = input.name === 'opis' ? input.value : input.value === '' ? null : input.valueAsNumber;
     }
     redrawDraft();

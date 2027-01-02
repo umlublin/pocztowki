@@ -151,7 +151,7 @@ Na liście **Wzory** wiersz „Lokalizacja” zawiera pinezkę prowadzącą do m
 Zmiany dotyczą wszystkich wydań wzoru. Zapisywać może główny administrator lub administrator źródła z prawem do edycji każdego wydania tego wzoru.
 
 1. Kliknij miejsce wykonania zdjęcia. Położenie możesz poprawić, przeciągając znacznik lub wpisując współrzędne.
-2. Opcjonalnie wybierz **Wskaż kierunek** i kliknij fotografowany obiekt. Aplikacja wyznaczy azymut od północy zgodnie z ruchem wskazówek zegara i odległość. Przeciągnij okrągły uchwyt na łuku stożka, aby zmienić kierunek i zasięg bez przesuwania aparatu. W formularzu możesz też wpisać azymut, kąt widzenia (1–180°) i zasięg (1–50 000 m). Aby pozostawić sam punkt, wyczyść azymut.
+2. Opcjonalnie wybierz **Wskaż kierunek** i kliknij fotografowany obiekt. Aplikacja wyznaczy azymut od północy zgodnie z ruchem wskazówek zegara i odległość. Przeciągnij okrągły uchwyt na łuku stożka, aby zmienić kierunek i zasięg bez przesuwania aparatu. Kwadratowe uchwyty na końcach łuku oraz suwak w panelu zmieniają sam kąt widzenia. W formularzu możesz też wpisać azymut, kąt widzenia (1–180°) i zasięg (1–50 000 m). Aby pozostawić sam punkt, wyczyść azymut.
 3. Dla kolejnego ujęcia wybierz **Dodaj miejsce wykonania zdjęcia**. Każde może mieć osobny opis. Numerowane przyciski przełączają ujęcia. Na końcu kliknij **Zapisz lokalizacje**.
 
 Kliknij miniaturę na mapie lub liście, by otworzyć zdjęcie na pełnym ekranie. Kliknij ponownie, wybierz × lub naciśnij Esc, aby wrócić do tego samego widoku bez utraty zmian.
@@ -169,6 +169,8 @@ Po wskazaniu punktu na mapie możesz znaleźć ujęcia, których pole widzenia g
 **Nałóż plan historyczny** pozwala dopasować skan JPG, PNG lub WebP z północą u góry. Wskaż lewy górny i prawy dolny róg planu na mapie i dostosuj krycie. Plik pozostaje w przeglądarce do przeładowania strony. Aplikacja udostępnia lokalnie Leaflet 1.9.4, a przeglądarka pobiera podkład z serwera [OpenStreetMap](https://www.openstreetmap.org/copyright).
 
 ### Pocztówki
+
+W trybie edycji wybierz **Przytnij awers** lub **Przytnij rewers**. Zaznacz prostokąt, a następnie przeciągnij jego środek, bok lub narożnik. Przeciągnięcie poza zaznaczeniem rozpoczyna nowy kadr. Dopiero **Przytnij i zapisz** zmienia skan i tworzy kopię poprzedniej wersji.
 
 Administrator może edytować istniejące wydanie i jego wzór, w tym nakład, tekstowe oznaczenie cenzury, numer cenzury ze słownika i numer wzoru. Zmiana numeru wzoru obejmuje wszystkie jego wydania. Przyciski „Dodaj miasto”, „Dodaj autora” i „Dodaj serię” zapisują wpis słownikowy od razu i wybierają go w formularzu. Przypisanie do wzoru następuje po zapisaniu pocztówki. Nazwy różniące się tylko wielkością liter zwracają istniejący wpis. Przy dodawaniu serii podaj też ID do importu i numer serii.
 
@@ -214,6 +216,8 @@ curl --fail-with-body \
 ```
 
 Wyślij pary plików JPG w polach `files`. Serwer sortuje skany według numeru w nazwie i łączy kolejne dwa jako awers i rewers. Dostosuj ID serii do importu, znak cenzury, miejscowość i podpis autora do wpisów w bazie.
+
+Po znaku `+` możesz podać nazwę główną lub jedną z nazw alternatywnych z pola `miasta.aliases`, oddzielonych przecinkami. Import pomija wielkość liter i traktuje spację, `_` i `-` jako równoważne separatory. Przykładowo alias „Kazimierz nad Wisłą” pasuje do `+Kazimierz_nad_Wisłą` oraz `+Kazimierz-nad-Wisłą`. Dokładna nazwa główna ma pierwszeństwo. Jeśli pozostałe dopasowania wskazują różne miejscowości, import zwraca błąd i wycofuje paczkę. Bez `+` nadal obowiązuje miejscowość domyślna.
 
 Jeśli para skanów ma **niepusty tekst Markdown**, serwer zapisuje osobny egzemplarz z własnymi skanami i dodaje tag `#text` (w bazie `text`). Dotyczy to także ponownego przesłania identycznej treści. Poprzedni egzemplarz pozostaje bez zmian.
 

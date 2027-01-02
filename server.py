@@ -1479,6 +1479,36 @@ def import_reference(rows, field, value, label):
     return identifiers[0]
 
 
+def town_import_key(name):
+    return re.sub(r'[\s_-]+', ' ', name.casefold()).strip()
+
+
+def town_import_index(towns):
+    # Nazwa główna zachowuje pierwszeństwo przy dokładnym dopasowaniu.
+    exact, variants = {}, {}
+    for town in towns:
+        town_id = town['miasto_id']
+        name = (town['miasto_nazwa'] or '').strip()
+        aliases = town['aliases'] if 'aliases' in town.keys() else None
+        if name:
+            exact.setdefault(name.casefold(), set()).add(town_id)
+        for variant in [name, *(aliases or '').split(',')]:
+            key = town_import_key(variant)
+            if key:
+                variants.setdefault(key, set()).add(town_id)
+    return exact, variants
+
+
+def import_town(index, value):
+    exact, variants = index
+    matches = exact.get(value.strip().casefold()) or variants.get(town_import_key(value))
+    if not matches:
+        raise ValueError(f'Nie znaleziono miejscowości „{value}”. Sprawdź nazwę lub alias po +.')
+    if len(matches) > 1:
+        raise ValueError(f'Nazwa „{value}” pasuje do kilku miejscowości. Podaj nazwę główną po +.')
+    return next(iter(matches))
+
+
 def token_db():
     db = get_db()
     db.execute("""
@@ -1606,6 +1636,7 @@ def import_cards():
                 alias = author_signature_column(conn)
                 authors = conn.execute(f'SELECT autor_id, {alias} FROM autorzy').fetchall()
                 towns = conn.execute('SELECT * FROM miasta').fetchall()
+                town_index = town_import_index(towns)
                 censorship = conn.execute('SELECT cenzura_id, cenzura_numer FROM cenzura').fetchall()
 
                 sources = {
@@ -1660,7 +1691,7 @@ def import_cards():
                             raise ValueError('Ustaw dokładnie jedną domyślną miejscowość lub podaj ją po +.')
                         town = defaults[0]
                     else:
-                        town = import_reference(towns, 'miasto_nazwa', metadata['miasto'], 'miejscowości')
+                        town = import_town(town_index, metadata['miasto'])
 
                     number = int(metadata['wzor_numer'])
                     pattern = conn.execute(
